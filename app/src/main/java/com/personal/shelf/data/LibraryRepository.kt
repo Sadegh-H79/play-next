@@ -1,0 +1,107 @@
+package com.personal.shelf.data
+
+import android.content.Context
+import androidx.glance.appwidget.updateAll
+import com.personal.shelf.data.local.CollectionEntity
+import com.personal.shelf.data.local.CollectionItem
+import com.personal.shelf.data.local.CollectionWithCount
+import com.personal.shelf.data.local.LibraryDao
+import com.personal.shelf.data.local.SavedItem
+import com.personal.shelf.model.MediaSummary
+import com.personal.shelf.model.ReleaseInfo
+import com.personal.shelf.model.Status
+import com.personal.shelf.widget.UpNextWidget
+import kotlinx.coroutines.flow.Flow
+
+/** Everything the user has saved: items, statuses, ratings and collections (stored on-device). */
+class LibraryRepository(
+    private val dao: LibraryDao,
+    private val context: Context,
+) {
+    val items: Flow<List<SavedItem>> = dao.observeAll()
+    val collections: Flow<List<CollectionWithCount>> = dao.observeCollections()
+
+    fun observe(id: String): Flow<SavedItem?> = dao.observe(id)
+    fun observeMembership(id: String): Flow<List<Long>> = dao.observeMembership(id)
+    fun observeCollection(id: Long): Flow<CollectionEntity?> = dao.observeCollection(id)
+    fun observeCollectionItems(id: Long): Flow<List<SavedItem>> = dao.observeCollectionItems(id)
+
+    suspend fun allOnce(): List<SavedItem> = dao.getAll()
+
+    suspend fun save(summary: MediaSummary, status: Status, release: ReleaseInfo? = null) {
+        val existing = dao.get(summary.key)
+        val now = System.currentTimeMillis()
+        dao.upsert(
+            SavedItem(
+                id = summary.key,
+                type = summary.type.name,
+                sourceId = summary.sourceId,
+                title = summary.title.ifBlank { existing?.title.orEmpty() },
+                year = summary.year ?: existing?.year,
+                posterUrl = summary.posterUrl ?: existing?.posterUrl,
+                releaseDate = release?.releaseDate ?: summary.releaseDate ?: existing?.releaseDate,
+                status = status.name,
+                rating = existing?.rating,
+                addedAt = existing?.addedAt ?: now,
+                updatedAt = now,
+                nextEpisodeDate = release?.nextEpisodeDate ?: existing?.nextEpisodeDate,
+                nextEpisodeLabel = release?.nextEpisodeLabel ?: existing?.nextEpisodeLabel,
+                notifiedFor = existing?.notifiedFor,
+            )
+        )
+        refreshWidget()
+    }
+
+    suspend fun setStatus(id: String, status: Status) {
+        dao.get(id)?.let { dao.upsert(it.copy(status = status.name, updatedAt = System.currentTimeMillis())) }
+        refreshWidget()
+    }
+
+    suspend fun setRating(id: String, rating: Int?) {
+        dao.get(id)?.let { dao.upsert(it.copy(rating = rating)) }
+    }
+
+    suspend fun remove(id: String) {
+        dao.delete(id)
+        dao.removeFromAllCollections(id)
+        refreshWidget()
+    }
+
+    suspend fun updateRelease(id: String, info: ReleaseInfo) {
+        dao.get(id)?.let {
+            dao.upsert(
+                it.copy(
+                    releaseDate = info.releaseDate ?: it.releaseDate,
+                    nextEpisodeDate = info.nextEpisodeDate,
+                    nextEpisodeLabel = info.nextEpisodeLabel,
+                )
+            )
+        }
+    }
+
+    suspend fun markNotified(id: String, tag: String) {
+        dao.get(id)?.let { dao.upsert(it.copy(notifiedFor = tag)) }
+    }
+
+    // ---- Collections ----
+
+    suspend fun createCollection(name: String): Long =
+        dao.insertCollection(CollectionEntity(name = name.trim(), createdAt = System.currentTimeMillis()))
+
+    suspend fun renameCollection(id: Long, name: String) = dao.renameCollection(id, name.trim())
+
+    suspend fun deleteCollection(id: Long) {
+        dao.clearCollection(id)
+        dao.deleteCollection(id)
+    }
+
+    suspend fun addToCollection(collectionId: Long, itemId: String) =
+        dao.addToCollection(CollectionItem(collectionId, itemId))
+
+    suspend fun removeFromCollection(collectionId: Long, itemId: String) =
+        dao.removeFromCollection(collectionId, itemId)
+
+    suspend fun refreshWidget() {
+        runCatching { UpNextWidget().updateAll(context) }
+    }
+}

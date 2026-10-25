@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">Shelf</string>
+    <string name="widget_name">Shelf · Up next</string>
+    <string name="widget_description">Upcoming releases and new episodes from your list</string>
+</resources>

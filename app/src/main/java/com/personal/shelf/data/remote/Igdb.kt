@@ -1,0 +1,144 @@
+package com.personal.shelf.data.remote
+
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody
+import okhttp3.RequestBody.Companion.toRequestBody
+import retrofit2.HttpException
+import retrofit2.http.Body
+import retrofit2.http.Header
+import retrofit2.http.POST
+import retrofit2.http.Query
+
+/** IGDB (games), authenticated with a Twitch app. https://api-docs.igdb.com */
+interface IgdbApi {
+    @POST("games")
+    suspend fun games(
+        @Header("Client-ID") clientId: String,
+        @Header("Authorization") auth: String,
+        @Body body: RequestBody,
+    ): List<IgdbGame>
+
+    @POST("game_time_to_beats")
+    suspend fun timeToBeat(
+        @Header("Client-ID") clientId: String,
+        @Header("Authorization") auth: String,
+        @Body body: RequestBody,
+    ): List<IgdbTimeToBeat>
+}
+
+interface TwitchAuthApi {
+    @POST("oauth2/token")
+    suspend fun token(
+        @Query("client_id") clientId: String,
+        @Query("client_secret") clientSecret: String,
+        @Query("grant_type") grantType: String,
+    ): TwitchToken
+}
+
+@Serializable
+data class TwitchToken(
+    @SerialName("access_token") val accessToken: String,
+    @SerialName("expires_in") val expiresIn: Long = 3600,
+)
+
+@Serializable
+data class IgdbImage(@SerialName("image_id") val imageId: String? = null)
+
+@Serializable
+data class IgdbNamed(
+    val id: Long = 0,
+    val name: String? = null,
+    val abbreviation: String? = null,
+)
+
+@Serializable
+data class IgdbInvolvedCompany(
+    val company: IgdbNamed? = null,
+    val developer: Boolean = false,
+    val publisher: Boolean = false,
+)
+
+@Serializable
+data class IgdbVideo(@SerialName("video_id") val videoId: String? = null)
+
+@Serializable
+data class IgdbGame(
+    val id: Long = 0,
+    val name: String? = null,
+    val summary: String? = null,
+    val storyline: String? = null,
+    val url: String? = null,
+    val cover: IgdbImage? = null,
+    val artworks: List<IgdbImage> = emptyList(),
+    val screenshots: List<IgdbImage> = emptyList(),
+    @SerialName("first_release_date") val firstReleaseDate: Long? = null,
+    val platforms: List<IgdbNamed> = emptyList(),
+    val genres: List<IgdbNamed> = emptyList(),
+    @SerialName("total_rating") val totalRating: Double? = null,
+    @SerialName("total_rating_count") val totalRatingCount: Int? = null,
+    @SerialName("involved_companies") val involvedCompanies: List<IgdbInvolvedCompany> = emptyList(),
+    val videos: List<IgdbVideo> = emptyList(),
+    @SerialName("similar_games") val similarGames: List<IgdbGame> = emptyList(),
+)
+
+/** Seconds to finish: rushed, main story, completionist. */
+@Serializable
+data class IgdbTimeToBeat(
+    val hastily: Long? = null,
+    val normally: Long? = null,
+    val completely: Long? = null,
+)
+
+fun igdbImage(imageId: String?, size: String = "t_cover_big"): String? =
+    imageId?.takeIf { it.isNotBlank() }?.let { "https://images.igdb.com/igdb/image/upload/$size/$it.jpg" }
+
+/** Wraps IGDB calls with an app access token that is fetched and refreshed automatically. */
+class IgdbClient(
+    private val clientId: String,
+    private val clientSecret: String,
+    private val api: IgdbApi,
+    private val auth: TwitchAuthApi,
+) {
+    private val mutex = Mutex()
+    private var token: String? = null
+    private var expiresAt = 0L
+
+    private suspend fun bearer(forceRefresh: Boolean = false): String = mutex.withLock {
+        val now = System.currentTimeMillis()
+        if (forceRefresh || token == null || now >= expiresAt) {
+            val fresh = auth.token(clientId, clientSecret, "client_credentials")
+            token = fresh.accessToken
+            expiresAt = now + (fresh.expiresIn - 300).coerceAtLeast(60) * 1000
+        }
+        "Bearer $token"
+    }
+
+    private suspend fun <T> authorized(block: suspend (String) -> T): T = try {
+        block(bearer())
+    } catch (e: HttpException) {
+        if (e.code() == 401) block(bearer(forceRefresh = true)) else throw e
+    }
+
+    private fun body(query: String) = query.toRequestBody("text/plain".toMediaType())
+
+    suspend fun games(query: String): List<IgdbGame> =
+        authorized { api.games(clientId, it, body(query)) }
+
+    suspend fun timeToBeat(gameId: String): IgdbTimeToBeat? =
+        authorized { api.timeToBeat(clientId, it, body("fields hastily,normally,completely; where game_id = $gameId;")) }
+            .firstOrNull()
+
+    companion object {
+        const val SUMMARY_FIELDS = "fields name,cover.image_id,first_release_date;"
+        const val DETAIL_FIELDS =
+            "fields name,summary,storyline,url,cover.image_id,artworks.image_id,screenshots.image_id," +
+                "first_release_date,platforms.name,platforms.abbreviation,genres.name,total_rating," +
+                "total_rating_count,involved_companies.company.name,involved_companies.developer," +
+                "involved_companies.publisher,videos.video_id,similar_games.name," +
+                "similar_games.cover.image_id,similar_games.first_release_date;"
+    }
+}

@@ -1,0 +1,14 @@
+# Copy this file to local.properties (Android Studio usually creates it and adds sdk.dir)
+# and add your free API keys. They are compiled into the app, the same way Sequel
+# ships with its own keys, so the app works without any setup screen.
+
+# Movies & series: https://www.themoviedb.org/settings/api
+# Either the "API Key" or the longer "API Read Access Token" works.
+TMDB_API_KEY=
+
+# Games (IGDB): create an app at https://dev.twitch.tv/console/apps
+# (OAuth redirect URL: http://localhost, category: Application Integration, client type: Confidential)
+IGDB_CLIENT_ID=
+IGDB_CLIENT_SECRET=
+
+# Books use Open Library and need no key.

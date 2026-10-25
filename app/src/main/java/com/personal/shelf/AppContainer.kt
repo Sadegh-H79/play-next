@@ -1,0 +1,74 @@
+package com.personal.shelf
+
+import android.content.Context
+import androidx.room.Room
+import com.personal.shelf.data.LibraryRepository
+import com.personal.shelf.data.MediaRepository
+import com.personal.shelf.data.local.ShelfDatabase
+import com.personal.shelf.data.remote.IgdbApi
+import com.personal.shelf.data.remote.IgdbClient
+import com.personal.shelf.data.remote.OpenLibraryApi
+import com.personal.shelf.data.remote.TmdbApi
+import com.personal.shelf.data.remote.TmdbAuthInterceptor
+import com.personal.shelf.data.remote.TwitchAuthApi
+import kotlinx.serialization.json.Json
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import retrofit2.Retrofit
+import retrofit2.converter.kotlinx.serialization.asConverterFactory
+import java.util.concurrent.TimeUnit
+
+/** Simple manual dependency container, created once in [ShelfApp]. */
+class AppContainer(context: Context) {
+    private val appContext = context.applicationContext
+
+    private val json = Json {
+        ignoreUnknownKeys = true
+        coerceInputValues = true
+        isLenient = true
+    }
+
+    private val baseClient = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(25, TimeUnit.SECONDS)
+        .addInterceptor { chain ->
+            chain.proceed(
+                chain.request().newBuilder()
+                    .header("User-Agent", "Shelf/1.0 (personal Android media tracker)")
+                    .build()
+            )
+        }
+        .build()
+
+    private fun retrofit(baseUrl: String, client: OkHttpClient = baseClient): Retrofit =
+        Retrofit.Builder()
+            .baseUrl(baseUrl)
+            .client(client)
+            .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
+            .build()
+
+    private val tmdb: TmdbApi? = BuildConfig.TMDB_API_KEY.takeIf { it.isNotBlank() }?.let { key ->
+        retrofit(
+            "https://api.themoviedb.org/3/",
+            baseClient.newBuilder().addInterceptor(TmdbAuthInterceptor(key)).build(),
+        ).create(TmdbApi::class.java)
+    }
+
+    private val igdb: IgdbClient? =
+        if (BuildConfig.IGDB_CLIENT_ID.isNotBlank() && BuildConfig.IGDB_CLIENT_SECRET.isNotBlank()) {
+            IgdbClient(
+                clientId = BuildConfig.IGDB_CLIENT_ID,
+                clientSecret = BuildConfig.IGDB_CLIENT_SECRET,
+                api = retrofit("https://api.igdb.com/v4/").create(IgdbApi::class.java),
+                auth = retrofit("https://id.twitch.tv/").create(TwitchAuthApi::class.java),
+            )
+        } else null
+
+    private val openLibrary: OpenLibraryApi =
+        retrofit("https://openlibrary.org/").create(OpenLibraryApi::class.java)
+
+    private val database = Room.databaseBuilder(appContext, ShelfDatabase::class.java, "shelf.db").build()
+
+    val library = LibraryRepository(database.libraryDao(), appContext)
+    val media = MediaRepository(tmdb, igdb, openLibrary)
+}

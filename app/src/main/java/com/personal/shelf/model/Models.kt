@@ -1,0 +1,123 @@
+package com.personal.shelf.model
+
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
+import java.time.temporal.ChronoUnit
+
+enum class MediaType(val label: String, val plural: String) {
+    MOVIE("Movie", "Movies"),
+    SERIES("Series", "Series"),
+    GAME("Game", "Games"),
+    BOOK("Book", "Books"),
+}
+
+enum class Status {
+    WANT, IN_PROGRESS, DONE;
+
+    fun labelFor(type: MediaType?): String = when (this) {
+        WANT -> when (type) {
+            MediaType.MOVIE, MediaType.SERIES -> "To watch"
+            MediaType.GAME -> "To play"
+            MediaType.BOOK -> "To read"
+            null -> "Want"
+        }
+        IN_PROGRESS -> when (type) {
+            MediaType.MOVIE, MediaType.SERIES -> "Watching"
+            MediaType.GAME -> "Playing"
+            MediaType.BOOK -> "Reading"
+            null -> "In progress"
+        }
+        DONE -> when (type) {
+            MediaType.MOVIE, MediaType.SERIES -> "Watched"
+            MediaType.GAME -> "Played"
+            MediaType.BOOK -> "Read"
+            null -> "Done"
+        }
+    }
+}
+
+/** A title as it appears in search results, lists and rows. */
+data class MediaSummary(
+    val type: MediaType,
+    val sourceId: String,
+    val title: String,
+    val year: String?,
+    val posterUrl: String?,
+    val releaseDate: String?,
+) {
+    val key: String get() = keyOf(type, sourceId)
+}
+
+fun keyOf(type: MediaType, sourceId: String) = "${type.name}:$sourceId"
+
+enum class PersonSource { TMDB, OPENLIBRARY }
+
+data class PersonRef(
+    val id: String,
+    val name: String,
+    val role: String?,
+    val photoUrl: String?,
+    val source: PersonSource,
+)
+
+data class MediaDetail(
+    val summary: MediaSummary,
+    val overview: String?,
+    val backdropUrl: String?,
+    /** Normalised to a 0–10 scale. */
+    val rating: Double?,
+    val ratingCount: Int?,
+    val genres: List<String>,
+    val facts: List<Pair<String, String>>,
+    val trailerUrl: String?,
+    val webUrl: String?,
+    val webLabel: String,
+    val people: List<PersonRef>,
+    val peopleTitle: String,
+    val related: List<MediaSummary>,
+    val relatedTitle: String,
+    val nextEpisodeDate: String?,
+    val nextEpisodeLabel: String?,
+)
+
+data class PersonDetail(
+    val name: String,
+    val photoUrl: String?,
+    val bio: String?,
+    val worksTitle: String,
+    val works: List<MediaSummary>,
+)
+
+data class ReleaseInfo(
+    val releaseDate: String?,
+    val nextEpisodeDate: String?,
+    val nextEpisodeLabel: String?,
+)
+
+data class DiscoverSection(val title: String, val items: List<MediaSummary>)
+
+sealed interface Loadable<out T> {
+    data object Loading : Loadable<Nothing>
+    data class Loaded<T>(val value: T) : Loadable<T>
+    data class Failed(val message: String) : Loadable<Nothing>
+}
+
+// ---- Date helpers ----
+
+fun parseDate(value: String?): LocalDate? =
+    value?.takeIf { it.length >= 10 }?.let { runCatching { LocalDate.parse(it.take(10)) }.getOrNull() }
+
+fun formatDate(value: String?): String? =
+    parseDate(value)?.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM))
+
+fun countdown(date: LocalDate, today: LocalDate = LocalDate.now()): String {
+    val days = ChronoUnit.DAYS.between(today, date)
+    return when {
+        days <= 0L -> "Today"
+        days == 1L -> "Tomorrow"
+        days < 14L -> "In $days days"
+        date.year == today.year -> date.format(DateTimeFormatter.ofPattern("MMM d"))
+        else -> date.format(DateTimeFormatter.ofPattern("MMM d, yyyy"))
+    }
+}
