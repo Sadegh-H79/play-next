@@ -1,5 +1,8 @@
 package com.personal.shelf.ui.library
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,6 +25,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -34,10 +38,13 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -48,6 +55,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
+import com.personal.shelf.data.BackupException
+import com.personal.shelf.data.BackupRepository
 import com.personal.shelf.data.LibraryRepository
 import com.personal.shelf.data.local.SavedItem
 import com.personal.shelf.data.local.mediaType
@@ -62,11 +71,14 @@ import com.personal.shelf.ui.Poster
 import com.personal.shelf.ui.PosterCard
 import com.personal.shelf.ui.SectionTitle
 import com.personal.shelf.ui.appViewModel
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.time.LocalDate
 
 data class LibraryState(
     val type: MediaType? = null,
@@ -77,7 +89,10 @@ data class LibraryState(
     val isEmpty: Boolean = true,
 )
 
-class LibraryViewModel(private val library: LibraryRepository) : ViewModel() {
+class LibraryViewModel(
+    private val library: LibraryRepository,
+    private val backup: BackupRepository,
+) : ViewModel() {
     private val type = MutableStateFlow<MediaType?>(null)
     private val status = MutableStateFlow(Status.WANT)
 
@@ -98,6 +113,42 @@ class LibraryViewModel(private val library: LibraryRepository) : ViewModel() {
 
     fun changeStatus(item: SavedItem, value: Status) = viewModelScope.launch { library.setStatus(item.id, value) }
     fun remove(item: SavedItem) = viewModelScope.launch { library.remove(item.id) }
+
+    /** One-off messages for the snackbar (backup results). */
+    private val _messages = Channel<String>(Channel.BUFFERED)
+    val messages = _messages.receiveAsFlow()
+
+    fun export(uri: Uri) = viewModelScope.launch {
+        _messages.send(
+            backupMessage("Export failed.") {
+                val count = backup.export(uri)
+                "Exported $count ${if (count == 1) "item" else "items"}"
+            }
+        )
+    }
+
+    fun import(uri: Uri) = viewModelScope.launch {
+        _messages.send(
+            backupMessage("Import failed.") {
+                val r = backup.import(uri)
+                if (r.itemsAdded + r.itemsUpdated + r.collectionsAdded == 0) {
+                    "Nothing new to import"
+                } else {
+                    "Imported: ${r.itemsAdded} added, ${r.itemsUpdated} updated, ${r.collectionsAdded} new collections"
+                }
+            }
+        )
+    }
+
+    private suspend fun backupMessage(fallback: String, block: suspend () -> String): String = try {
+        block()
+    } catch (e: BackupException) {
+        e.message ?: fallback
+    } catch (e: java.io.IOException) {
+        fallback
+    } catch (e: SecurityException) {
+        fallback
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -106,8 +157,21 @@ fun LibraryScreen(
     onOpen: (MediaType, String) -> Unit,
     onSearch: () -> Unit,
 ) {
-    val vm = appViewModel { LibraryViewModel(it.library) }
+    val vm = appViewModel { LibraryViewModel(it.library, it.backup) }
     val state by vm.state.collectAsStateWithLifecycle()
+
+    val snackbar = remember { SnackbarHostState() }
+    LaunchedEffect(vm) { vm.messages.collect { snackbar.showSnackbar(it) } }
+
+    // The system file picker lets you save/open the backup anywhere (Downloads, Drive, a USB stick...)
+    // without the app needing any storage permission.
+    val exportFile = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        uri?.let { vm.export(it) }
+    }
+    val importFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri?.let { vm.import(it) }
+    }
+    var menu by remember { mutableStateOf(false) }
 
     Scaffold(
         topBar = {
@@ -115,9 +179,29 @@ fun LibraryScreen(
                 title = { Text("Library") },
                 actions = {
                     IconButton(onClick = onSearch) { Icon(Icons.Outlined.Search, contentDescription = "Search") }
+                    Box {
+                        IconButton(onClick = { menu = true }) {
+                            Icon(Icons.Outlined.MoreVert, contentDescription = "More")
+                        }
+                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                            DropdownMenuItem(
+                                text = { Text("Export library") },
+                                onClick = { menu = false; exportFile.launch("shelf-backup-${LocalDate.now()}.json") },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Import library") },
+                                onClick = {
+                                    menu = false
+                                    // Some file managers label .json files as plain text or generic binary.
+                                    importFile.launch(arrayOf("application/json", "text/*", "application/octet-stream"))
+                                },
+                            )
+                        }
+                    }
                 },
             )
         },
+        snackbarHost = { SnackbarHost(snackbar) },
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
     ) { padding ->
         if (state.isEmpty) {

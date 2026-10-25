@@ -1,0 +1,152 @@
+package com.personal.shelf.data
+
+import android.content.Context
+import android.net.Uri
+import androidx.room.withTransaction
+import com.personal.shelf.data.local.CollectionEntity
+import com.personal.shelf.data.local.CollectionItem
+import com.personal.shelf.data.local.SavedItem
+import com.personal.shelf.data.local.ShelfDatabase
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.json.Json
+
+/**
+ * The library as a JSON file. Kept separate from the Room entities so the file format stays
+ * stable even if the database schema changes later.
+ */
+@Serializable
+data class LibraryBackup(
+    val format: Int = BackupRepository.FORMAT,
+    val exportedAt: Long = 0,
+    val items: List<BackupItem> = emptyList(),
+    val collections: List<BackupCollection> = emptyList(),
+)
+
+@Serializable
+data class BackupItem(
+    val id: String,
+    val type: String,
+    val sourceId: String,
+    val title: String,
+    val year: String? = null,
+    val posterUrl: String? = null,
+    val releaseDate: String? = null,
+    val status: String,
+    val rating: Int? = null,
+    val addedAt: Long = 0,
+    val updatedAt: Long = 0,
+    val nextEpisodeDate: String? = null,
+    val nextEpisodeLabel: String? = null,
+    val notifiedFor: String? = null,
+)
+
+/** Collections are matched by name on import, since their database ids differ between installs. */
+@Serializable
+data class BackupCollection(
+    val name: String,
+    val createdAt: Long = 0,
+    val itemIds: List<String> = emptyList(),
+)
+
+data class ImportResult(val itemsAdded: Int, val itemsUpdated: Int, val collectionsAdded: Int)
+
+class BackupException(message: String) : Exception(message)
+
+/** Exports the library to a file the user picks, and merges a backup file back in. */
+class BackupRepository(
+    private val database: ShelfDatabase,
+    private val library: LibraryRepository,
+    private val context: Context,
+) {
+    private val dao = database.libraryDao()
+
+    private val json = Json {
+        ignoreUnknownKeys = true
+        prettyPrint = true
+        encodeDefaults = true
+    }
+
+    /** Writes every item, collection and membership to [uri]. Returns the number of items. */
+    suspend fun export(uri: Uri): Int = withContext(Dispatchers.IO) {
+        val items = dao.getAll()
+        val members = dao.getCollectionItems().groupBy({ it.collectionId }, { it.itemId })
+        val backup = LibraryBackup(
+            exportedAt = System.currentTimeMillis(),
+            items = items.map { it.toBackup() },
+            collections = dao.getCollections().map {
+                BackupCollection(it.name, it.createdAt, members[it.id].orEmpty())
+            },
+        )
+        val stream = context.contentResolver.openOutputStream(uri, "wt")
+            ?: throw BackupException("Couldn't open the file for writing.")
+        stream.bufferedWriter().use { it.write(json.encodeToString(LibraryBackup.serializer(), backup)) }
+        items.size
+    }
+
+    /**
+     * Merges the backup at [uri] into the library without deleting anything. An item that exists
+     * in both keeps whichever copy was changed more recently; collections are created when missing.
+     */
+    suspend fun import(uri: Uri): ImportResult {
+        val backup = withContext(Dispatchers.IO) { read(uri) }
+        var added = 0
+        var updated = 0
+        var collectionsAdded = 0
+        database.withTransaction {
+            backup.items.filter { it.id.isNotBlank() }.forEach { incoming ->
+                val existing = dao.get(incoming.id)
+                when {
+                    existing == null -> { dao.upsert(incoming.toSaved()); added++ }
+                    incoming.updatedAt > existing.updatedAt -> { dao.upsert(incoming.toSaved()); updated++ }
+                }
+            }
+            val byName = dao.getCollections().associateBy({ it.name }, { it.id }).toMutableMap()
+            backup.collections.filter { it.name.isNotBlank() }.forEach { collection ->
+                val id = byName.getOrPut(collection.name) {
+                    collectionsAdded++
+                    dao.insertCollection(CollectionEntity(name = collection.name, createdAt = collection.createdAt))
+                }
+                collection.itemIds
+                    .filter { dao.get(it) != null }
+                    .forEach { dao.addToCollection(CollectionItem(id, it)) }
+            }
+        }
+        library.refreshWidget()
+        return ImportResult(added, updated, collectionsAdded)
+    }
+
+    private fun read(uri: Uri): LibraryBackup {
+        val stream = context.contentResolver.openInputStream(uri)
+            ?: throw BackupException("Couldn't open the file.")
+        val text = stream.bufferedReader().use { it.readText() }
+        val backup = try {
+            json.decodeFromString(LibraryBackup.serializer(), text)
+        } catch (e: SerializationException) {
+            throw BackupException("That file isn't a Shelf backup.")
+        } catch (e: IllegalArgumentException) {
+            throw BackupException("That file isn't a Shelf backup.")
+        }
+        if (backup.format > FORMAT) {
+            throw BackupException("This backup was made by a newer version of Shelf.")
+        }
+        return backup
+    }
+
+    companion object {
+        /** Bump when the file layout changes in a way older versions can't read. */
+        const val FORMAT = 1
+    }
+}
+
+private fun SavedItem.toBackup() = BackupItem(
+    id, type, sourceId, title, year, posterUrl, releaseDate, status, rating,
+    addedAt, updatedAt, nextEpisodeDate, nextEpisodeLabel, notifiedFor,
+)
+
+private fun BackupItem.toSaved() = SavedItem(
+    id, type, sourceId, title, year, posterUrl, releaseDate, status, rating,
+    addedAt, updatedAt, nextEpisodeDate, nextEpisodeLabel, notifiedFor,
+)

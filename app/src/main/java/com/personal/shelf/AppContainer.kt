@@ -2,6 +2,7 @@ package com.personal.shelf
 
 import android.content.Context
 import androidx.room.Room
+import com.personal.shelf.data.BackupRepository
 import com.personal.shelf.data.LibraryRepository
 import com.personal.shelf.data.MediaRepository
 import com.personal.shelf.data.local.ShelfDatabase
@@ -71,4 +72,5 @@ class AppContainer(context: Context) {
 
     val library = LibraryRepository(database.libraryDao(), appContext)
     val media = MediaRepository(tmdb, igdb, openLibrary)
+    val backup = BackupRepository(database, library, appContext)
 }

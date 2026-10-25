@@ -94,6 +94,12 @@ interface LibraryDao {
     @Query("SELECT * FROM collections WHERE id = :id")
     fun observeCollection(id: Long): Flow<CollectionEntity?>
 
+    @Query("SELECT * FROM collections ORDER BY createdAt")
+    suspend fun getCollections(): List<CollectionEntity>
+
+    @Query("SELECT * FROM collection_items")
+    suspend fun getCollectionItems(): List<CollectionItem>
+
     @Insert
     suspend fun insertCollection(collection: CollectionEntity): Long
 
@@ -128,7 +134,7 @@ interface LibraryDao {
 @Database(
     entities = [SavedItem::class, CollectionEntity::class, CollectionItem::class],
     version = 1,
-    exportSchema = false,
+    exportSchema = true,
 )
 abstract class ShelfDatabase : RoomDatabase() {
     abstract fun libraryDao(): LibraryDao
