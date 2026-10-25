@@ -1,5 +1,6 @@
 package com.personal.shelf.model
 
+import kotlinx.serialization.Serializable
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
@@ -38,6 +39,7 @@ enum class Status {
 }
 
 /** A title as it appears in search results, lists and rows. */
+@Serializable
 data class MediaSummary(
     val type: MediaType,
     val sourceId: String,
@@ -53,6 +55,7 @@ fun keyOf(type: MediaType, sourceId: String) = "${type.name}:$sourceId"
 
 enum class PersonSource { TMDB, OPENLIBRARY }
 
+@Serializable
 data class PersonRef(
     val id: String,
     val name: String,
@@ -61,6 +64,11 @@ data class PersonRef(
     val source: PersonSource,
 )
 
+/**
+ * The essentials of a details page: what's needed for the header, synopsis and facts.
+ * Loaded separately from [MediaExtras] (cast, related titles) so the page appears sooner.
+ */
+@Serializable
 data class MediaDetail(
     val summary: MediaSummary,
     val overview: String?,
@@ -73,14 +81,22 @@ data class MediaDetail(
     val trailerUrl: String?,
     val webUrl: String?,
     val webLabel: String,
-    val people: List<PersonRef>,
-    val peopleTitle: String,
-    val related: List<MediaSummary>,
-    val relatedTitle: String,
     val nextEpisodeDate: String?,
     val nextEpisodeLabel: String?,
 )
 
+/** The slower, heavier part of a details page. */
+@Serializable
+data class MediaExtras(
+    val people: List<PersonRef> = emptyList(),
+    val peopleTitle: String = "",
+    val related: List<MediaSummary> = emptyList(),
+    val relatedTitle: String = "",
+    /** Facts that need another request (e.g. a game's time to beat), shown after the main ones. */
+    val extraFacts: List<Pair<String, String>> = emptyList(),
+)
+
+@Serializable
 data class PersonDetail(
     val name: String,
     val photoUrl: String?,
@@ -95,6 +111,7 @@ data class ReleaseInfo(
     val nextEpisodeLabel: String?,
 )
 
+@Serializable
 data class DiscoverSection(val title: String, val items: List<MediaSummary>)
 
 sealed interface Loadable<out T> {

@@ -96,23 +96,35 @@ data class IgdbTimeToBeat(
 fun igdbImage(imageId: String?, size: String = "t_cover_big"): String? =
     imageId?.takeIf { it.isNotBlank() }?.let { "https://images.igdb.com/igdb/image/upload/$size/$it.jpg" }
 
+/** Keeps the Twitch access token between app launches (it's valid for about two months). */
+interface TokenStore {
+    fun load(): Pair<String, Long>?
+    fun save(token: String, expiresAt: Long)
+}
+
 /** Wraps IGDB calls with an app access token that is fetched and refreshed automatically. */
 class IgdbClient(
     private val clientId: String,
     private val clientSecret: String,
     private val api: IgdbApi,
     private val auth: TwitchAuthApi,
+    private val store: TokenStore? = null,
 ) {
     private val mutex = Mutex()
     private var token: String? = null
     private var expiresAt = 0L
 
+    // Reusing the saved token skips a round trip to Twitch before the first IGDB call of each launch.
     private suspend fun bearer(forceRefresh: Boolean = false): String = mutex.withLock {
         val now = System.currentTimeMillis()
+        if (token == null && !forceRefresh) {
+            store?.load()?.let { (t, exp) -> token = t; expiresAt = exp }
+        }
         if (forceRefresh || token == null || now >= expiresAt) {
             val fresh = auth.token(clientId, clientSecret, "client_credentials")
             token = fresh.accessToken
             expiresAt = now + (fresh.expiresIn - 300).coerceAtLeast(60) * 1000
+            store?.save(fresh.accessToken, expiresAt)
         }
         "Bearer $token"
     }
@@ -138,7 +150,8 @@ class IgdbClient(
             "fields name,summary,storyline,url,cover.image_id,artworks.image_id,screenshots.image_id," +
                 "first_release_date,platforms.name,platforms.abbreviation,genres.name,total_rating," +
                 "total_rating_count,involved_companies.company.name,involved_companies.developer," +
-                "involved_companies.publisher,videos.video_id,similar_games.name," +
-                "similar_games.cover.image_id,similar_games.first_release_date;"
+                "involved_companies.publisher,videos.video_id;"
+        const val SIMILAR_FIELDS =
+            "fields similar_games.name,similar_games.cover.image_id,similar_games.first_release_date;"
     }
 }

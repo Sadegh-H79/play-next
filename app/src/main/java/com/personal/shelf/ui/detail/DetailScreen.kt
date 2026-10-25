@@ -63,6 +63,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -73,8 +74,11 @@ import com.personal.shelf.data.MediaRepository
 import com.personal.shelf.data.local.CollectionWithCount
 import com.personal.shelf.data.local.SavedItem
 import com.personal.shelf.data.local.statusValue
+import com.personal.shelf.data.local.toSummary
 import com.personal.shelf.model.Loadable
 import com.personal.shelf.model.MediaDetail
+import com.personal.shelf.model.MediaExtras
+import com.personal.shelf.model.MediaSummary
 import com.personal.shelf.model.MediaType
 import com.personal.shelf.model.PersonRef
 import com.personal.shelf.model.PersonSource
@@ -86,9 +90,12 @@ import com.personal.shelf.model.parseDate
 import com.personal.shelf.ui.LoadingBox
 import com.personal.shelf.ui.MediaRow
 import com.personal.shelf.ui.MessageBox
+import com.personal.shelf.ui.Placeholder
+import com.personal.shelf.ui.PlaceholderRow
 import com.personal.shelf.ui.Poster
 import com.personal.shelf.ui.SectionTitle
 import com.personal.shelf.ui.appViewModel
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.asStateFlow
@@ -105,29 +112,58 @@ class DetailViewModel(
     private val library: LibraryRepository,
 ) : ViewModel() {
     private val key = keyOf(type, id)
+
+    /** Title and poster from the list this page was opened from, so the header shows immediately. */
+    val known: MediaSummary? = media.knownSummary(key)
+
     private val _detail = MutableStateFlow<Loadable<MediaDetail>>(Loadable.Loading)
     val detail = _detail.asStateFlow()
+    private val _extras = MutableStateFlow<Loadable<MediaExtras>>(Loadable.Loading)
+    val extras = _extras.asStateFlow()
 
     val saved = library.observe(key).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
     val collections = library.collections.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     val membership = library.observeMembership(key).map { it.toSet() }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptySet())
 
+    private var job: Job? = null
+
     init { load() }
 
+    /**
+     * The essentials (title, synopsis, facts) and the extras (cast, related) load in parallel, and each
+     * shows its cached copy from the last visit first. A failure only matters if there's nothing to show.
+     */
     fun load() {
-        viewModelScope.launch {
-            _detail.value = Loadable.Loading
-            _detail.value = runCatching { media.detail(type, id) }.fold(
-                onSuccess = { Loadable.Loaded(it) },
-                onFailure = { Loadable.Failed(it.message ?: "Couldn't load details.") },
-            )
+        job?.cancel()
+        job = viewModelScope.launch {
+            launch {
+                if (_detail.value !is Loadable.Loaded) {
+                    media.cachedDetail(type, id)?.let { _detail.value = Loadable.Loaded(it) } ?: run { _detail.value = Loadable.Loading }
+                }
+                runCatching { media.detail(type, id) }
+                    .onSuccess { _detail.value = Loadable.Loaded(it) }
+                    .onFailure { e ->
+                        if (_detail.value !is Loadable.Loaded) _detail.value = Loadable.Failed(e.message ?: "Couldn't load details.")
+                    }
+            }
+            launch {
+                if (_extras.value !is Loadable.Loaded) {
+                    media.cachedExtras(type, id)?.let { _extras.value = Loadable.Loaded(it) } ?: run { _extras.value = Loadable.Loading }
+                }
+                runCatching { media.extras(type, id) }
+                    .onSuccess { _extras.value = Loadable.Loaded(it) }
+                    .onFailure { e ->
+                        if (_extras.value !is Loadable.Loaded) _extras.value = Loadable.Failed(e.message ?: "Couldn't load.")
+                    }
+            }
         }
     }
 
     private suspend fun saveWith(status: Status) {
-        val d = (_detail.value as? Loadable.Loaded)?.value ?: return
-        library.save(d.summary, status, ReleaseInfo(d.summary.releaseDate, d.nextEpisodeDate, d.nextEpisodeLabel))
+        val d = (_detail.value as? Loadable.Loaded)?.value
+        val summary = d?.summary ?: saved.value?.toSummary() ?: known ?: return
+        library.save(summary, status, d?.let { ReleaseInfo(it.summary.releaseDate, it.nextEpisodeDate, it.nextEpisodeLabel) })
     }
 
     fun setStatus(status: Status) {
@@ -173,6 +209,7 @@ fun DetailScreen(
 ) {
     val vm = appViewModel { DetailViewModel(type, id, it.media, it.library) }
     val detail by vm.detail.collectAsStateWithLifecycle()
+    val extras by vm.extras.collectAsStateWithLifecycle()
     val saved by vm.saved.collectAsStateWithLifecycle()
     val collections by vm.collections.collectAsStateWithLifecycle()
     val membership by vm.membership.collectAsStateWithLifecycle()
@@ -191,13 +228,21 @@ fun DetailScreen(
             )
         },
     ) { padding ->
-        when (val d = detail) {
-            Loadable.Loading -> LoadingBox(Modifier.padding(padding))
-            is Loadable.Failed -> MessageBox(d.message, Modifier.padding(padding), "Retry", vm::load)
-            is Loadable.Loaded -> DetailContent(
-                detail = d.value,
+        val d = detail
+        val loaded = (d as? Loadable.Loaded)?.value
+        // Something to put in the header right away: the full details, or what the list/library knew.
+        val summary = loaded?.summary ?: saved?.toSummary() ?: vm.known
+        when {
+            summary == null && d is Loadable.Failed -> MessageBox(d.message, Modifier.padding(padding), "Retry", vm::load)
+            summary == null -> LoadingBox(Modifier.padding(padding))
+            else -> DetailContent(
+                summary = summary,
+                detail = loaded,
+                detailError = (d as? Loadable.Failed)?.message,
+                extras = extras,
                 saved = saved,
                 bottomPadding = padding.calculateBottomPadding(),
+                onRetry = vm::load,
                 onStatus = vm::setStatus,
                 onRemove = vm::remove,
                 onRating = vm::setRating,
@@ -222,9 +267,14 @@ fun DetailScreen(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun DetailContent(
-    detail: MediaDetail,
+    summary: MediaSummary,
+    /** Null while the essentials are still loading. */
+    detail: MediaDetail?,
+    detailError: String?,
+    extras: Loadable<MediaExtras>,
     saved: SavedItem?,
-    bottomPadding: androidx.compose.ui.unit.Dp,
+    bottomPadding: Dp,
+    onRetry: () -> Unit,
     onStatus: (Status) -> Unit,
     onRemove: () -> Unit,
     onRating: (Int?) -> Unit,
@@ -233,8 +283,8 @@ private fun DetailContent(
     onPerson: (PersonSource, String) -> Unit,
 ) {
     val context = LocalContext.current
-    val summary = detail.summary
     val type = summary.type
+    val loadedExtras = (extras as? Loadable.Loaded)?.value
     fun openUrl(url: String) {
         runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
     }
@@ -242,10 +292,11 @@ private fun DetailContent(
     LazyColumn(contentPadding = PaddingValues(bottom = bottomPadding + 24.dp)) {
         // Header: backdrop, poster, title
         item {
-            Box(Modifier.fillMaxWidth().height(if (detail.backdropUrl != null) 300.dp else 240.dp)) {
-                if (detail.backdropUrl != null) {
+            val backdrop = detail?.backdropUrl
+            Box(Modifier.fillMaxWidth().height(if (backdrop != null || detail == null) 300.dp else 240.dp)) {
+                if (backdrop != null) {
                     AsyncImage(
-                        model = detail.backdropUrl,
+                        model = backdrop,
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxWidth().height(220.dp),
@@ -282,7 +333,7 @@ private fun DetailContent(
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        detail.rating?.let { rating ->
+                        detail?.rating?.let { rating ->
                             Spacer(Modifier.height(4.dp))
                             Text(
                                 text = "★ %.1f".format(rating) +
@@ -353,7 +404,7 @@ private fun DetailContent(
                 contentPadding = PaddingValues(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                detail.trailerUrl?.let { url ->
+                detail?.trailerUrl?.let { url ->
                     item {
                         AssistChip(
                             onClick = { openUrl(url) },
@@ -369,7 +420,7 @@ private fun DetailContent(
                         leadingIcon = { Icon(Icons.Outlined.LibraryAdd, contentDescription = null) },
                     )
                 }
-                detail.webUrl?.let { url ->
+                detail?.webUrl?.let { url ->
                     item {
                         AssistChip(
                             onClick = { openUrl(url) },
@@ -381,9 +432,19 @@ private fun DetailContent(
             }
         }
 
+        if (detail == null) {
+            item {
+                if (detailError != null) {
+                    MessageBox(detailError, Modifier.height(220.dp), "Retry", onRetry)
+                } else {
+                    TextPlaceholder()
+                }
+            }
+        }
+
         // Next episode
-        val nextDate = parseDate(detail.nextEpisodeDate)
-        if (nextDate != null && !nextDate.isBefore(LocalDate.now())) {
+        val nextDate = parseDate(detail?.nextEpisodeDate)
+        if (detail != null && nextDate != null && !nextDate.isBefore(LocalDate.now())) {
             item {
                 Surface(
                     shape = RoundedCornerShape(14.dp),
@@ -401,7 +462,7 @@ private fun DetailContent(
         }
 
         // Overview
-        detail.overview?.let { overview ->
+        detail?.overview?.let { overview ->
             item {
                 var expanded by remember { mutableStateOf(false) }
                 Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
@@ -425,44 +486,93 @@ private fun DetailContent(
         }
 
         // Facts
-        if (detail.facts.isNotEmpty()) {
+        val facts = detail?.facts.orEmpty() + loadedExtras?.extraFacts.orEmpty()
+        if (detail != null && facts.isNotEmpty()) {
             item {
                 Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                    detail.facts.forEach { (label, value) ->
-                        Row(Modifier.padding(vertical = 4.dp)) {
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.width(120.dp),
-                            )
-                            Text(text = value, style = MaterialTheme.typography.bodyMedium)
-                        }
-                    }
+                    facts.forEach { (label, value) -> FactRow(label) { Text(text = value, style = MaterialTheme.typography.bodyMedium) } }
                 }
             }
         }
 
-        // People
-        if (detail.people.isNotEmpty()) {
-            item { SectionTitle(detail.peopleTitle) }
+        // People and related titles: placeholders until they arrive, nothing if they fail.
+        if (extras is Loadable.Loading) {
+            if (type == MediaType.MOVIE || type == MediaType.SERIES || type == MediaType.BOOK) {
+                item { PeoplePlaceholder() }
+            }
+            item {
+                Spacer(Modifier.height(8.dp))
+                PlaceholderRow(null)
+            }
+        }
+        if (loadedExtras != null && loadedExtras.people.isNotEmpty()) {
+            item { SectionTitle(loadedExtras.peopleTitle) }
             item {
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
-                    items(detail.people, key = { it.id + (it.role ?: "") }) { person ->
+                    items(loadedExtras.people, key = { it.id + (it.role ?: "") }) { person ->
                         PersonChip(person) { onPerson(person.source, person.id) }
                     }
                 }
             }
         }
-
-        // Related
-        if (detail.related.isNotEmpty()) {
+        if (loadedExtras != null && loadedExtras.related.isNotEmpty()) {
             item {
                 Spacer(Modifier.height(8.dp))
-                MediaRow(detail.relatedTitle, detail.related, onOpen = { onOpen(it.type, it.sourceId) })
+                MediaRow(loadedExtras.relatedTitle, loadedExtras.related, onOpen = { onOpen(it.type, it.sourceId) })
+            }
+        }
+    }
+}
+
+@Composable
+private fun FactRow(label: String, value: @Composable () -> Unit) {
+    Row(Modifier.padding(vertical = 4.dp)) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.width(120.dp),
+        )
+        value()
+    }
+}
+
+/** Stand-in for the synopsis and facts while they load. */
+@Composable
+private fun TextPlaceholder() {
+    Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+        listOf(1f, 1f, 1f, 0.6f).forEach { fraction ->
+            Placeholder(Modifier.fillMaxWidth(fraction).height(14.dp), RoundedCornerShape(4.dp))
+            Spacer(Modifier.height(8.dp))
+        }
+        Spacer(Modifier.height(12.dp))
+        repeat(3) {
+            Row(Modifier.padding(vertical = 4.dp)) {
+                Placeholder(Modifier.width(90.dp).height(14.dp), RoundedCornerShape(4.dp))
+                Spacer(Modifier.width(30.dp))
+                Placeholder(Modifier.width(140.dp).height(14.dp), RoundedCornerShape(4.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun PeoplePlaceholder() {
+    Column {
+        Placeholder(Modifier.padding(horizontal = 16.dp, vertical = 10.dp).width(110.dp).height(18.dp))
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            modifier = Modifier.padding(horizontal = 16.dp),
+        ) {
+            repeat(4) {
+                Column(Modifier.width(84.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Placeholder(Modifier.size(72.dp), CircleShape)
+                    Spacer(Modifier.height(6.dp))
+                    Placeholder(Modifier.width(60.dp).height(12.dp), RoundedCornerShape(4.dp))
+                }
             }
         }
     }

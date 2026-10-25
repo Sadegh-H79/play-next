@@ -12,8 +12,8 @@ import com.personal.shelf.data.remote.olAuthorPhoto
 import com.personal.shelf.data.remote.olCover
 import com.personal.shelf.data.remote.olText
 import com.personal.shelf.data.remote.tmdbImage
-import com.personal.shelf.model.DiscoverSection
 import com.personal.shelf.model.MediaDetail
+import com.personal.shelf.model.MediaExtras
 import com.personal.shelf.model.MediaSummary
 import com.personal.shelf.model.MediaType
 import com.personal.shelf.model.PersonDetail
@@ -25,6 +25,12 @@ import com.personal.shelf.model.parseDate
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.builtins.ListSerializer
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
@@ -33,62 +39,117 @@ import java.util.Locale
 class MissingKeyException(service: String, key: String) :
     IllegalStateException("$service isn't set up. Add $key to local.properties and rebuild.")
 
-data class SearchResult(val items: List<MediaSummary>, val problems: List<String>)
+/** [complete] is false while some sources are still loading; their results are added as they arrive. */
+data class SearchResult(val items: List<MediaSummary>, val problems: List<String>, val complete: Boolean = true)
+
+/** One row of the Discover tab. Rows load independently so a slow source doesn't hold up the rest. */
+class DiscoverRow(val id: String, val title: String, internal val load: suspend () -> List<MediaSummary>)
 
 /** Talks to TMDB, IGDB and Open Library and maps everything to one shared model. */
 class MediaRepository(
     private val tmdb: TmdbApi?,
     private val igdb: IgdbClient?,
     private val openLibrary: OpenLibraryApi,
+    private val cache: DiskCache,
 ) {
     private fun requireTmdb() = tmdb ?: throw MissingKeyException("Movies & series (TMDB)", "TMDB_API_KEY")
     private fun requireIgdb() = igdb ?: throw MissingKeyException("Games (IGDB)", "IGDB_CLIENT_ID and IGDB_CLIENT_SECRET")
 
     private val region: String? = Locale.getDefault().country.takeIf { it.length == 2 }
 
+    // ---------------- Recently seen titles ----------------
+
+    /**
+     * Titles that recently appeared in a list (search, Discover, related...). When one is opened,
+     * its details page can show the poster and title instantly while the rest loads.
+     */
+    private val seen = object : LinkedHashMap<String, MediaSummary>(256, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, MediaSummary>?) = size > 600
+    }
+
+    private fun <T : Collection<MediaSummary>> T.remember(): T = also { list ->
+        synchronized(seen) { list.forEach { seen[it.key] = it } }
+    }
+
+    fun knownSummary(key: String): MediaSummary? = synchronized(seen) { seen[key] }
+
     // ---------------- Search ----------------
 
-    suspend fun search(query: String): SearchResult = coroutineScope {
-        val screen = async {
-            runCatching {
-                requireTmdb().search(query, false).results.mapNotNull { it.toSummary() }
-            }
-        }
-        val games = async {
-            runCatching {
+    /** Emits a result each time one of the sources answers, so fast sources show up first. */
+    fun search(query: String): Flow<SearchResult> = channelFlow {
+        val sources = listOf<Pair<String, suspend () -> List<MediaSummary>>>(
+            "Movies & series" to { requireTmdb().search(query, false).results.mapNotNull { it.toSummary() } },
+            "Games" to {
                 val q = query.replace("\"", "")
                 requireIgdb().games("search \"$q\"; ${IgdbClient.SUMMARY_FIELDS} where version_parent = null; limit 20;")
                     .map { it.toSummary() }
-            }
-        }
-        val books = async {
-            runCatching {
-                openLibrary.search(query, OpenLibraryApi.SEARCH_FIELDS, 20).docs.map { it.toSummary() }
-            }
-        }
-        val results = listOf("Movies & series" to screen.await(), "Games" to games.await(), "Books" to books.await())
-        SearchResult(
-            items = results.flatMap { it.second.getOrNull().orEmpty() },
-            problems = results.mapNotNull { (name, r) ->
-                r.exceptionOrNull()?.let { e -> if (e is MissingKeyException) e.message else "$name: ${e.message ?: "couldn't load"}" }
             },
+            "Books" to { openLibrary.search(query, OpenLibraryApi.SEARCH_FIELDS, 20).docs.map { it.toSummary() } },
         )
+        val done = mutableMapOf<String, Result<List<MediaSummary>>>()
+        val lock = Mutex()
+        sources.forEach { (name, load) ->
+            launch {
+                val result = runCatching { load().remember() }
+                lock.withLock {
+                    done[name] = result
+                    // Keep the source order stable (movies, games, books) whatever order they finish in.
+                    val finished = sources.mapNotNull { (n, _) -> done[n]?.let { n to it } }
+                    send(
+                        SearchResult(
+                            items = finished.flatMap { it.second.getOrNull().orEmpty() },
+                            problems = finished.mapNotNull { (n, r) ->
+                                r.exceptionOrNull()?.let { e ->
+                                    if (e is MissingKeyException) e.message else "$n: ${e.message ?: "couldn't load"}"
+                                }
+                            },
+                            complete = done.size == sources.size,
+                        )
+                    )
+                }
+            }
+        }
     }
 
     // ---------------- Details ----------------
 
-    suspend fun detail(type: MediaType, id: String): MediaDetail = when (type) {
-        MediaType.MOVIE -> movieDetail(id)
-        MediaType.SERIES -> seriesDetail(id)
-        MediaType.GAME -> gameDetail(id)
-        MediaType.BOOK -> bookDetail(id)
+    private fun detailKey(type: MediaType, id: String) = "detail/${type.name}/$id"
+    private fun extrasKey(type: MediaType, id: String) = "extras/${type.name}/$id"
+
+    /** What this page showed last time, if anything (may be out of date). */
+    suspend fun cachedDetail(type: MediaType, id: String): MediaDetail? =
+        cache.read(detailKey(type, id), MediaDetail.serializer())?.value
+
+    suspend fun cachedExtras(type: MediaType, id: String): MediaExtras? =
+        cache.read(extrasKey(type, id), MediaExtras.serializer())?.value
+
+    suspend fun detail(type: MediaType, id: String): MediaDetail {
+        val d = when (type) {
+            MediaType.MOVIE -> movieDetail(id)
+            MediaType.SERIES -> seriesDetail(id)
+            MediaType.GAME -> gameDetail(id)
+            MediaType.BOOK -> bookDetail(id)
+        }
+        cache.write(detailKey(type, id), MediaDetail.serializer(), d)
+        return d
     }
 
+    suspend fun extras(type: MediaType, id: String): MediaExtras {
+        val e = when (type) {
+            MediaType.MOVIE -> tmdbExtras(MediaType.MOVIE, requireTmdb().movie(id, "credits,recommendations"))
+            MediaType.SERIES -> tmdbExtras(MediaType.SERIES, requireTmdb().tv(id, "credits,recommendations"))
+            MediaType.GAME -> gameExtras(id)
+            MediaType.BOOK -> bookExtras(id)
+        }
+        e.related.remember()
+        cache.write(extrasKey(type, id), MediaExtras.serializer(), e)
+        return e
+    }
+
+    // Only the small base record plus videos (for the trailer). Credits and recommendations can be
+    // large (a big movie's full crew list is hundreds of KB), so they come separately in extras().
     private suspend fun movieDetail(id: String): MediaDetail {
-        val d = requireTmdb().movie(id, "videos,credits,recommendations")
-        val directors = d.credits?.crew.orEmpty().filter { it.job == "Director" }
-            .map { it.toPerson("Director") }
-        val cast = d.credits?.cast.orEmpty().take(20).map { it.toPerson(it.character) }
+        val d = requireTmdb().movie(id, "videos")
         return MediaDetail(
             summary = d.toSummary(MediaType.MOVIE),
             overview = d.overview?.takeIf { it.isNotBlank() },
@@ -105,19 +166,13 @@ class MediaRepository(
             trailerUrl = d.trailerUrl(),
             webUrl = "https://www.themoviedb.org/movie/${d.id}",
             webLabel = "TMDB",
-            people = (directors + cast).distinctBy { it.id + it.role },
-            peopleTitle = "Cast & crew",
-            related = d.recommendations?.results.orEmpty().mapNotNull { it.toSummary(MediaType.MOVIE) },
-            relatedTitle = "You might also like",
             nextEpisodeDate = null,
             nextEpisodeLabel = null,
         )
     }
 
     private suspend fun seriesDetail(id: String): MediaDetail {
-        val d = requireTmdb().tv(id, "videos,credits,recommendations")
-        val creators = d.createdBy.map { it.toPerson("Creator") }
-        val cast = d.credits?.cast.orEmpty().take(20).map { it.toPerson(it.character) }
+        val d = requireTmdb().tv(id, "videos")
         val next = d.nextEpisodeToAir
         return MediaDetail(
             summary = d.toSummary(MediaType.SERIES),
@@ -139,28 +194,32 @@ class MediaRepository(
             trailerUrl = d.trailerUrl(),
             webUrl = "https://www.themoviedb.org/tv/${d.id}",
             webLabel = "TMDB",
-            people = (creators + cast).distinctBy { it.id + it.role },
-            peopleTitle = "Cast & crew",
-            related = d.recommendations?.results.orEmpty().mapNotNull { it.toSummary(MediaType.SERIES) },
-            relatedTitle = "You might also like",
             nextEpisodeDate = next?.airDate,
             nextEpisodeLabel = next?.let { episodeLabel(it.seasonNumber, it.episodeNumber, it.name) },
         )
     }
 
-    private suspend fun gameDetail(id: String): MediaDetail = coroutineScope {
-        val client = requireIgdb()
-        val gameCall = async { client.games("${IgdbClient.DETAIL_FIELDS} where id = $id;").firstOrNull() }
-        val ttbCall = async { runCatching { client.timeToBeat(id) }.getOrNull() }
-        val g = gameCall.await() ?: throw NoSuchElementException("Game not found")
-        val ttb = ttbCall.await()
+    private fun tmdbExtras(type: MediaType, d: TmdbDetail): MediaExtras {
+        val leads = if (type == MediaType.MOVIE) {
+            d.credits?.crew.orEmpty().filter { it.job == "Director" }.map { it.toPerson("Director") }
+        } else {
+            d.createdBy.map { it.toPerson("Creator") }
+        }
+        val cast = d.credits?.cast.orEmpty().take(20).map { it.toPerson(it.character) }
+        return MediaExtras(
+            people = (leads + cast).distinctBy { it.id + it.role },
+            peopleTitle = "Cast & crew",
+            related = d.recommendations?.results.orEmpty().mapNotNull { it.toSummary(type) },
+            relatedTitle = "You might also like",
+        )
+    }
+
+    private suspend fun gameDetail(id: String): MediaDetail {
+        val g = requireIgdb().games("${IgdbClient.DETAIL_FIELDS} where id = $id;").firstOrNull()
+            ?: throw NoSuchElementException("Game not found")
         val developers = g.involvedCompanies.filter { it.developer }.mapNotNull { it.company?.name }
         val publishers = g.involvedCompanies.filter { it.publisher }.mapNotNull { it.company?.name }
-        val timeToBeat = listOfNotNull(
-            ttb?.normally?.takeIf { it > 0 }?.let { "Main ${hours(it)}" },
-            ttb?.completely?.takeIf { it > 0 }?.let { "100% ${hours(it)}" },
-        ).joinToString(" · ").takeIf { it.isNotEmpty() }
-        MediaDetail(
+        return MediaDetail(
             summary = g.toSummary(),
             overview = g.summary ?: g.storyline,
             backdropUrl = igdbImage(
@@ -172,7 +231,6 @@ class MediaRepository(
             genres = g.genres.mapNotNull { it.name },
             facts = listOfNotNull(
                 g.firstReleaseDate?.let { formatDate(epochToIso(it)) }?.let { "Release" to it },
-                timeToBeat?.let { "Time to beat" to it },
                 g.platforms.takeIf { it.isNotEmpty() }
                     ?.let { p -> "Platforms" to p.joinToString { it.abbreviation ?: it.name.orEmpty() } },
                 developers.takeIf { it.isNotEmpty() }?.let { "Developer" to it.joinToString() },
@@ -181,26 +239,31 @@ class MediaRepository(
             trailerUrl = g.videos.firstOrNull()?.videoId?.let { "https://www.youtube.com/watch?v=$it" },
             webUrl = g.url,
             webLabel = "IGDB",
-            people = emptyList(),
-            peopleTitle = "",
-            related = g.similarGames.map { it.toSummary() },
-            relatedTitle = "Similar games",
             nextEpisodeDate = null,
             nextEpisodeLabel = null,
+        )
+    }
+
+    private suspend fun gameExtras(id: String): MediaExtras = coroutineScope {
+        val client = requireIgdb()
+        val ttbCall = async { runCatching { client.timeToBeat(id) }.getOrNull() }
+        val similar = client.games("${IgdbClient.SIMILAR_FIELDS} where id = $id;").firstOrNull()?.similarGames.orEmpty()
+        val ttb = ttbCall.await()
+        val timeToBeat = listOfNotNull(
+            ttb?.normally?.takeIf { it > 0 }?.let { "Main ${hours(it)}" },
+            ttb?.completely?.takeIf { it > 0 }?.let { "100% ${hours(it)}" },
+        ).joinToString(" · ").takeIf { it.isNotEmpty() }
+        MediaExtras(
+            related = similar.map { it.toSummary() },
+            relatedTitle = "Similar games",
+            extraFacts = listOfNotNull(timeToBeat?.let { "Time to beat" to it }),
         )
     }
 
     private suspend fun bookDetail(id: String): MediaDetail = coroutineScope {
         val ratingsCall = async { runCatching { openLibrary.ratings(id).summary }.getOrNull() }
         val work = openLibrary.work(id)
-        val authorIds = work.authors.mapNotNull { it.author?.key?.substringAfterLast('/') }.distinct().take(3)
-        val authorsCall = authorIds.map { aid -> async { runCatching { aid to openLibrary.author(aid) }.getOrNull() } }
-        val moreCall = authorIds.firstOrNull()?.let { aid ->
-            async { runCatching { openLibrary.authorWorks(aid, 30).entries }.getOrDefault(emptyList()) }
-        }
-        val authors = authorsCall.awaitAll().filterNotNull()
         val ratings = ratingsCall.await()
-        val firstAuthor = authors.firstOrNull()?.second?.name
         val year = work.firstPublishDate?.let { Regex("\\d{4}").find(it)?.value }
         MediaDetail(
             summary = MediaSummary(
@@ -216,13 +279,26 @@ class MediaRepository(
             rating = ratings?.average?.times(2),
             ratingCount = ratings?.count,
             genres = work.subjects.take(5),
-            facts = listOfNotNull(
-                authors.takeIf { it.isNotEmpty() }?.let { "By" to it.mapNotNull { a -> a.second.name }.joinToString() },
-                work.firstPublishDate?.let { "First published" to it },
-            ),
+            facts = listOfNotNull(work.firstPublishDate?.let { "First published" to it }),
             trailerUrl = null,
             webUrl = "https://openlibrary.org/works/$id",
             webLabel = "Open Library",
+            nextEpisodeDate = null,
+            nextEpisodeLabel = null,
+        )
+    }
+
+    private suspend fun bookExtras(id: String): MediaExtras = coroutineScope {
+        // The work record is small; it's needed again here because it names the authors.
+        val work = openLibrary.work(id)
+        val authorIds = work.authors.mapNotNull { it.author?.key?.substringAfterLast('/') }.distinct().take(3)
+        val authorsCall = authorIds.map { aid -> async { runCatching { aid to openLibrary.author(aid) }.getOrNull() } }
+        val moreCall = authorIds.firstOrNull()?.let { aid ->
+            async { runCatching { openLibrary.authorWorks(aid, 30).entries }.getOrDefault(emptyList()) }
+        }
+        val authors = authorsCall.awaitAll().filterNotNull()
+        val firstAuthor = authors.firstOrNull()?.second?.name
+        MediaExtras(
             people = authors.map { (aid, a) ->
                 PersonRef(aid, a.name.orEmpty(), "Author", olAuthorPhoto(a.photos.firstOrNull()), PersonSource.OPENLIBRARY)
             },
@@ -241,85 +317,112 @@ class MediaRepository(
                 .filter { it.sourceId != id && it.title.isNotBlank() }
                 .distinctBy { it.title.lowercase() },
             relatedTitle = firstAuthor?.let { "More by $it" } ?: "More by this author",
-            nextEpisodeDate = null,
-            nextEpisodeLabel = null,
+            extraFacts = listOfNotNull(
+                authors.takeIf { it.isNotEmpty() }?.let { "By" to it.mapNotNull { a -> a.second.name }.joinToString() },
+            ),
         )
     }
 
     // ---------------- People ----------------
 
-    suspend fun person(source: PersonSource, id: String): PersonDetail = when (source) {
-        PersonSource.TMDB -> {
-            val p = requireTmdb().person(id, "combined_credits")
-            val credits = p.combinedCredits?.cast.orEmpty() + p.combinedCredits?.crew.orEmpty()
-            PersonDetail(
-                name = p.name,
-                photoUrl = tmdbImage(p.profilePath, "w342"),
-                bio = p.biography?.takeIf { it.isNotBlank() },
-                worksTitle = "Filmography",
-                works = credits
-                    .sortedByDescending { it.popularity ?: 0.0 }
-                    .mapNotNull { it.toSummary() }
-                    .distinctBy { it.key }
-                    .take(80),
-            )
+    private fun personKey(source: PersonSource, id: String) = "person/${source.name}/$id"
+
+    suspend fun cachedPerson(source: PersonSource, id: String): PersonDetail? =
+        cache.read(personKey(source, id), PersonDetail.serializer())?.value?.also { it.works.remember() }
+
+    suspend fun person(source: PersonSource, id: String): PersonDetail {
+        val p = when (source) {
+            PersonSource.TMDB -> tmdbPerson(id)
+            PersonSource.OPENLIBRARY -> olAuthor(id)
         }
-        PersonSource.OPENLIBRARY -> coroutineScope {
-            val worksCall = async { openLibrary.authorWorks(id, 60).entries }
-            val a = openLibrary.author(id)
-            PersonDetail(
-                name = a.name.orEmpty(),
-                photoUrl = olAuthorPhoto(a.photos.firstOrNull()),
-                bio = a.bio.olText(),
-                worksTitle = "Books",
-                works = worksCall.await()
-                    .filter { !it.title.isNullOrBlank() }
-                    .map { w ->
-                        MediaSummary(
-                            MediaType.BOOK, w.key.substringAfterLast('/'), w.title.orEmpty(),
-                            w.firstPublishDate?.let { Regex("\\d{4}").find(it)?.value },
-                            olCover(w.covers.firstOrNull { it > 0 }, "M"), null,
-                        )
-                    }
-                    .distinctBy { it.title.lowercase() },
-            )
-        }
+        p.works.remember()
+        cache.write(personKey(source, id), PersonDetail.serializer(), p)
+        return p
+    }
+
+    private suspend fun tmdbPerson(id: String): PersonDetail {
+        val p = requireTmdb().person(id, "combined_credits")
+        val credits = p.combinedCredits?.cast.orEmpty() + p.combinedCredits?.crew.orEmpty()
+        return PersonDetail(
+            name = p.name,
+            photoUrl = tmdbImage(p.profilePath, "w342"),
+            bio = p.biography?.takeIf { it.isNotBlank() },
+            worksTitle = "Filmography",
+            works = credits
+                .sortedByDescending { it.popularity ?: 0.0 }
+                .mapNotNull { it.toSummary() }
+                .distinctBy { it.key }
+                .take(80),
+        )
+    }
+
+    private suspend fun olAuthor(id: String): PersonDetail = coroutineScope {
+        val worksCall = async { openLibrary.authorWorks(id, 60).entries }
+        val a = openLibrary.author(id)
+        PersonDetail(
+            name = a.name.orEmpty(),
+            photoUrl = olAuthorPhoto(a.photos.firstOrNull()),
+            bio = a.bio.olText(),
+            worksTitle = "Books",
+            works = worksCall.await()
+                .filter { !it.title.isNullOrBlank() }
+                .map { w ->
+                    MediaSummary(
+                        MediaType.BOOK, w.key.substringAfterLast('/'), w.title.orEmpty(),
+                        w.firstPublishDate?.let { Regex("\\d{4}").find(it)?.value },
+                        olCover(w.covers.firstOrNull { it > 0 }, "M"), null,
+                    )
+                }
+                .distinctBy { it.title.lowercase() },
+        )
     }
 
     // ---------------- Discover ----------------
 
-    suspend fun discover(): List<DiscoverSection> = coroutineScope {
+    fun discoverRows(): List<DiscoverRow> {
         val today = LocalDate.now()
         val now = System.currentTimeMillis() / 1000
         val sixMonthsAgo = now - 182L * 24 * 3600
-        fun section(title: String, load: suspend () -> List<MediaSummary>) = title to load
-        val loaders = listOf(
-            section("Trending this week") { requireTmdb().trending().results.mapNotNull { it.toSummary() } },
-            section("Upcoming movies") {
+        return listOf(
+            DiscoverRow("trending", "Trending this week") { requireTmdb().trending().results.mapNotNull { it.toSummary() } },
+            DiscoverRow("upcoming-movies", "Upcoming movies") {
                 requireTmdb().upcomingMovies(region).results
                     .mapNotNull { it.toSummary(MediaType.MOVIE) }
                     .filter { s -> parseDate(s.releaseDate)?.isBefore(today) == false }
                     .sortedBy { it.releaseDate }
             },
-            section("Popular movies") { requireTmdb().popularMovies(region).results.mapNotNull { it.toSummary(MediaType.MOVIE) } },
-            section("Popular series") { requireTmdb().popularSeries().results.mapNotNull { it.toSummary(MediaType.SERIES) } },
-            section("Airing this week") { requireTmdb().airingSeries().results.mapNotNull { it.toSummary(MediaType.SERIES) } },
-            section("Anticipated games") {
+            DiscoverRow("popular-movies", "Popular movies") {
+                requireTmdb().popularMovies(region).results.mapNotNull { it.toSummary(MediaType.MOVIE) }
+            },
+            DiscoverRow("popular-series", "Popular series") {
+                requireTmdb().popularSeries().results.mapNotNull { it.toSummary(MediaType.SERIES) }
+            },
+            DiscoverRow("airing-series", "Airing this week") {
+                requireTmdb().airingSeries().results.mapNotNull { it.toSummary(MediaType.SERIES) }
+            },
+            DiscoverRow("anticipated-games", "Anticipated games") {
                 requireIgdb().games(
                     "${IgdbClient.SUMMARY_FIELDS} where first_release_date > $now & hypes > 3 & version_parent = null; sort hypes desc; limit 20;"
                 ).map { it.toSummary() }.sortedBy { it.releaseDate }
             },
-            section("Popular new games") {
+            DiscoverRow("new-games", "Popular new games") {
                 requireIgdb().games(
                     "${IgdbClient.SUMMARY_FIELDS} where first_release_date > $sixMonthsAgo & first_release_date < $now & total_rating_count > 3 & version_parent = null; sort total_rating_count desc; limit 20;"
                 ).map { it.toSummary() }
             },
-            section("Trending books") { openLibrary.trending("weekly", 20).works.map { it.toSummary() } },
+            DiscoverRow("trending-books", "Trending books") { openLibrary.trending("weekly", 20).works.map { it.toSummary() } },
         )
-        loaders.map { (title, load) -> async { runCatching { DiscoverSection(title, load()) }.getOrNull() } }
-            .awaitAll()
-            .filterNotNull()
-            .filter { it.items.isNotEmpty() }
+    }
+
+    private fun rowKey(row: DiscoverRow) = "discover/${row.id}"
+
+    suspend fun cachedRow(row: DiscoverRow): Cached<List<MediaSummary>>? =
+        cache.read(rowKey(row), ListSerializer(MediaSummary.serializer()))?.also { it.value.remember() }
+
+    suspend fun loadRow(row: DiscoverRow): List<MediaSummary> {
+        val items = row.load().remember()
+        if (items.isNotEmpty()) cache.write(rowKey(row), ListSerializer(MediaSummary.serializer()), items)
+        return items
     }
 
     // ---------------- Reminders ----------------

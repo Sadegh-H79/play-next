@@ -66,11 +66,15 @@ class PersonViewModel(
 
     fun load() {
         viewModelScope.launch {
-            _state.value = Loadable.Loading
-            _state.value = runCatching { media.person(source, id) }.fold(
-                onSuccess = { Loadable.Loaded(it) },
-                onFailure = { Loadable.Failed(it.message ?: "Couldn't load.") },
-            )
+            // Show the copy from the last visit straight away, then refresh it.
+            if (_state.value !is Loadable.Loaded) {
+                _state.value = media.cachedPerson(source, id)?.let { Loadable.Loaded(it) } ?: Loadable.Loading
+            }
+            runCatching { media.person(source, id) }
+                .onSuccess { _state.value = Loadable.Loaded(it) }
+                .onFailure { e ->
+                    if (_state.value !is Loadable.Loaded) _state.value = Loadable.Failed(e.message ?: "Couldn't load.")
+                }
         }
     }
 }

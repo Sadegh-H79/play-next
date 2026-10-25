@@ -60,8 +60,9 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -86,13 +87,13 @@ class SearchViewModel(
         .map { it.trim() }
         .distinctUntilChanged()
         .flatMapLatest { q ->
-            flow<Pair<Boolean, SearchResult?>> {
-                if (q.length < 2) {
-                    emit(false to null)
-                } else {
-                    emit(true to null)
-                    emit(false to media.search(q))
-                }
+            if (q.length < 2) {
+                flowOf<Pair<Boolean, SearchResult?>>(false to null)
+            } else {
+                // Results from each source appear as soon as that source answers.
+                media.search(q)
+                    .map<SearchResult, Pair<Boolean, SearchResult?>> { !it.complete to it }
+                    .onStart { emit(true to null) }
             }
         }
 
@@ -188,7 +189,7 @@ fun SearchScreen(
                     )
                 }
             }
-            if (groups.isEmpty()) {
+            if (groups.isEmpty() && !state.loading) {
                 item {
                     Text(
                         text = "No results.",

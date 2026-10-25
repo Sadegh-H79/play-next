@@ -70,6 +70,7 @@ class ReleaseCheckWorker(context: Context, params: WorkerParameters) : Coroutine
             }
 
         library.refreshWidget()
+        container.cache.trim(maxAgeMillis = 30L * 24 * 3600 * 1000)
         return Result.success()
     }
 

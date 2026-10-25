@@ -1,5 +1,10 @@
 package com.personal.shelf.ui
 
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -7,6 +12,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
@@ -22,9 +28,12 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
@@ -120,6 +129,8 @@ fun MediaRow(
     items: List<MediaSummary>,
     onOpen: (MediaSummary) -> Unit,
     showType: Boolean = false,
+    /** Overrides the year/type line under each poster, e.g. "Because you liked …". */
+    subtitleFor: ((MediaSummary) -> String?)? = null,
 ) {
     Column {
         SectionTitle(title)
@@ -130,11 +141,53 @@ fun MediaRow(
             items(items, key = { it.key }) { item ->
                 PosterCard(
                     title = item.title,
-                    subtitle = if (showType) listOfNotNull(item.type.label, item.year).joinToString(" · ") else item.year,
+                    subtitle = subtitleFor?.invoke(item)
+                        ?: if (showType) listOfNotNull(item.type.label, item.year).joinToString(" · ") else item.year,
                     posterUrl = item.posterUrl,
                     onClick = { onOpen(item) },
                     modifier = Modifier.width(118.dp),
                 )
+            }
+        }
+    }
+}
+
+/** A gently pulsing grey block that stands in for content that is still loading. */
+@Composable
+fun Placeholder(modifier: Modifier = Modifier, shape: Shape = RoundedCornerShape(10.dp)) {
+    val alpha by rememberInfiniteTransition(label = "placeholder").animateFloat(
+        initialValue = 0.45f,
+        targetValue = 0.9f,
+        animationSpec = infiniteRepeatable(tween(800), RepeatMode.Reverse),
+        label = "alpha",
+    )
+    Box(
+        modifier
+            .graphicsLayer { this.alpha = alpha }
+            .clip(shape)
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+    )
+}
+
+/** Same size as a [MediaRow], shown while that row loads. */
+@Composable
+fun PlaceholderRow(title: String?) {
+    Column {
+        if (title != null) {
+            SectionTitle(title)
+        } else {
+            Placeholder(Modifier.padding(horizontal = 16.dp, vertical = 10.dp).width(140.dp).height(18.dp))
+        }
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.padding(horizontal = 16.dp),
+        ) {
+            repeat(4) {
+                Column(Modifier.width(118.dp)) {
+                    Placeholder(Modifier.fillMaxWidth().aspectRatio(2f / 3f))
+                    Spacer(Modifier.height(6.dp))
+                    Placeholder(Modifier.fillMaxWidth(0.8f).height(14.dp), RoundedCornerShape(4.dp))
+                }
             }
         }
     }
