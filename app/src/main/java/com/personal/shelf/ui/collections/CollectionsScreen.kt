@@ -133,6 +133,7 @@ fun CollectionDetailScreen(
     id: Long,
     onBack: () -> Unit,
     onOpen: (MediaType, String) -> Unit,
+    onAdd: () -> Unit,
 ) {
     val vm = appViewModel { CollectionDetailViewModel(id, it.library) }
     val collection by vm.collection.collectAsStateWithLifecycle()
@@ -149,6 +150,7 @@ fun CollectionDetailScreen(
                     IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
                 },
                 actions = {
+                    IconButton(onClick = onAdd) { Icon(Icons.Outlined.Add, contentDescription = "Add to collection") }
                     Box {
                         IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, contentDescription = "More") }
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
@@ -162,8 +164,10 @@ fun CollectionDetailScreen(
     ) { padding ->
         if (items.isEmpty()) {
             MessageBox(
-                "This collection is empty. Open any title and tap \"Collections\" to add it here.",
+                "This collection is empty.",
                 Modifier.padding(padding),
+                actionLabel = "Add titles",
+                onAction = onAdd,
             )
         } else {
             LazyVerticalGrid(

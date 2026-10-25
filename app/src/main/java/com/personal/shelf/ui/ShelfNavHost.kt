@@ -28,6 +28,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.personal.shelf.model.MediaType
 import com.personal.shelf.model.PersonSource
+import com.personal.shelf.ui.collections.AddToCollectionScreen
 import com.personal.shelf.ui.collections.CollectionDetailScreen
 import com.personal.shelf.ui.collections.CollectionsScreen
 import com.personal.shelf.ui.detail.DetailScreen
@@ -44,11 +45,13 @@ private object Routes {
     const val DETAIL = "detail/{type}/{id}"
     const val PERSON = "person/{source}/{id}"
     const val COLLECTION = "collection/{id}"
+    const val ADD_TO_COLLECTION = "collection/{id}/add"
 
     fun search(query: String? = null) = if (query == null) "search" else "search?q=${Uri.encode(query)}"
     fun detail(type: MediaType, id: String) = "detail/${type.name}/${Uri.encode(id)}"
     fun person(source: PersonSource, id: String) = "person/${source.name}/${Uri.encode(id)}"
     fun collection(id: Long) = "collection/$id"
+    fun addToCollection(id: Long) = "collection/$id/add"
 }
 
 private data class Tab(val route: String, val target: String, val label: String, val icon: ImageVector)
@@ -150,10 +153,21 @@ fun ShelfNavHost(openItemId: String?, sharedQuery: String?) {
                 Routes.COLLECTION,
                 arguments = listOf(navArgument("id") { type = NavType.LongType }),
             ) { entry ->
+                val id = entry.arguments?.getLong("id") ?: 0L
                 CollectionDetailScreen(
-                    id = entry.arguments?.getLong("id") ?: 0L,
+                    id = id,
                     onBack = { nav.popBackStack() },
                     onOpen = openItem,
+                    onAdd = { nav.navigate(Routes.addToCollection(id)) },
+                )
+            }
+            composable(
+                Routes.ADD_TO_COLLECTION,
+                arguments = listOf(navArgument("id") { type = NavType.LongType }),
+            ) { entry ->
+                AddToCollectionScreen(
+                    collectionId = entry.arguments?.getLong("id") ?: 0L,
+                    onBack = { nav.popBackStack() },
                 )
             }
         }
