@@ -70,6 +70,8 @@ class ReleaseCheckWorker(context: Context, params: WorkerParameters) : Coroutine
             }
 
         library.refreshWidget()
+        // Have fresh "For you" picks ready for the next time Discover opens.
+        container.recommender.refreshIfStale()
         container.cache.trim(maxAgeMillis = 30L * 24 * 3600 * 1000)
         return Result.success()
     }

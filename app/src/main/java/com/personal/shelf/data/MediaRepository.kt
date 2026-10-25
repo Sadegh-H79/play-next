@@ -485,6 +485,23 @@ class MediaRepository(
         return items
     }
 
+    // ---------------- Recommendations ----------------
+
+    /** TMDB's "if you liked this" list for a movie or series. */
+    suspend fun recommendationsFor(type: MediaType, id: String): List<MediaSummary> = when (type) {
+        MediaType.MOVIE -> requireTmdb().movieRecommendations(id).results.mapNotNull { it.toSummary(MediaType.MOVIE) }
+        MediaType.SERIES -> requireTmdb().tvRecommendations(id).results.mapNotNull { it.toSummary(MediaType.SERIES) }
+        else -> emptyList()
+    }.remember()
+
+    /** IGDB's similar games for several games in one request: game id → similar games. */
+    suspend fun similarGames(ids: List<String>): Map<String, List<MediaSummary>> {
+        if (ids.isEmpty()) return emptyMap()
+        return requireIgdb()
+            .games("${IgdbClient.SIMILAR_FIELDS} where id = (${ids.joinToString(",")}); limit ${ids.size};")
+            .associate { g -> g.id.toString() to g.similarGames.map { it.toSummary() }.remember() }
+    }
+
     // ---------------- Reminders ----------------
 
     /** Lightweight refresh of release dates for the daily reminder check. */

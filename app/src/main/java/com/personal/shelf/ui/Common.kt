@@ -92,6 +92,7 @@ fun PosterCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     onLongClick: (() -> Unit)? = null,
+    subtitleMaxLines: Int = 1,
 ) {
     Column(modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick)) {
         Poster(posterUrl, title, Modifier.fillMaxWidth())
@@ -107,7 +108,7 @@ fun PosterCard(
                 text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
+                maxLines = subtitleMaxLines,
                 overflow = TextOverflow.Ellipsis,
             )
         }
@@ -146,6 +147,7 @@ fun MediaRow(
                     posterUrl = item.posterUrl,
                     onClick = { onOpen(item) },
                     modifier = Modifier.width(118.dp),
+                    subtitleMaxLines = if (subtitleFor != null) 2 else 1,
                 )
             }
         }

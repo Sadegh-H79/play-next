@@ -6,6 +6,7 @@ import com.personal.shelf.data.BackupRepository
 import com.personal.shelf.data.DiskCache
 import com.personal.shelf.data.LibraryRepository
 import com.personal.shelf.data.MediaRepository
+import com.personal.shelf.data.Recommender
 import com.personal.shelf.data.local.ShelfDatabase
 import com.personal.shelf.data.remote.IgdbApi
 import com.personal.shelf.data.remote.IgdbClient
@@ -79,6 +80,7 @@ class AppContainer(context: Context) {
     val library = LibraryRepository(database.libraryDao(), appContext)
     val media = MediaRepository(tmdb, igdb, openLibrary, cache)
     val backup = BackupRepository(database, library, appContext)
+    val recommender = Recommender(library, media, cache)
 }
 
 /** Saves the Twitch token in the app's private settings file (only this app can read it). */
