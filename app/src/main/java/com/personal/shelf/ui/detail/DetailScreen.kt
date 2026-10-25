@@ -487,10 +487,19 @@ private fun DetailContent(
 
         // Facts
         val facts = detail?.facts.orEmpty() + loadedExtras?.extraFacts.orEmpty()
-        if (detail != null && facts.isNotEmpty()) {
+        if (detail != null && (facts.isNotEmpty() || detail.links.isNotEmpty())) {
             item {
                 Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                     facts.forEach { (label, value) -> FactRow(label) { Text(text = value, style = MaterialTheme.typography.bodyMedium) } }
+                    detail.links.forEach { link ->
+                        FactRow(link.label) {
+                            Column {
+                                link.targets.forEach { target ->
+                                    CompanyLink(target) { onPerson(target.source, target.id) }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -537,6 +546,41 @@ private fun FactRow(label: String, value: @Composable () -> Unit) {
             modifier = Modifier.width(120.dp),
         )
         value()
+    }
+}
+
+/** A developer or publisher: its logo (when IGDB has one) and name, opening the company's page. */
+@Composable
+private fun CompanyLink(company: PersonRef, onClick: () -> Unit) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 2.dp, horizontal = 2.dp),
+    ) {
+        if (company.photoUrl != null) {
+            Box(
+                Modifier
+                    .size(width = 44.dp, height = 28.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(Color.White.copy(alpha = 0.9f))
+                    .padding(3.dp),
+            ) {
+                AsyncImage(
+                    model = company.photoUrl,
+                    contentDescription = null,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+        }
+        Text(
+            text = company.name,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.primary,
+        )
     }
 }
 

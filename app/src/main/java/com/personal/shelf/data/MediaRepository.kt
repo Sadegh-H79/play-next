@@ -2,16 +2,19 @@ package com.personal.shelf.data
 
 import com.personal.shelf.data.remote.IgdbClient
 import com.personal.shelf.data.remote.IgdbGame
+import com.personal.shelf.data.remote.IgdbInvolvedCompany
 import com.personal.shelf.data.remote.OlDoc
 import com.personal.shelf.data.remote.OpenLibraryApi
 import com.personal.shelf.data.remote.TmdbApi
 import com.personal.shelf.data.remote.TmdbDetail
 import com.personal.shelf.data.remote.TmdbItem
 import com.personal.shelf.data.remote.igdbImage
+import com.personal.shelf.data.remote.igdbLogo
 import com.personal.shelf.data.remote.olAuthorPhoto
 import com.personal.shelf.data.remote.olCover
 import com.personal.shelf.data.remote.olText
 import com.personal.shelf.data.remote.tmdbImage
+import com.personal.shelf.model.FactLinks
 import com.personal.shelf.model.MediaDetail
 import com.personal.shelf.model.MediaExtras
 import com.personal.shelf.model.MediaSummary
@@ -217,8 +220,14 @@ class MediaRepository(
     private suspend fun gameDetail(id: String): MediaDetail {
         val g = requireIgdb().games("${IgdbClient.DETAIL_FIELDS} where id = $id;").firstOrNull()
             ?: throw NoSuchElementException("Game not found")
-        val developers = g.involvedCompanies.filter { it.developer }.mapNotNull { it.company?.name }
-        val publishers = g.involvedCompanies.filter { it.publisher }.mapNotNull { it.company?.name }
+        fun companies(role: String, pick: (IgdbInvolvedCompany) -> Boolean) = g.involvedCompanies
+            .filter(pick)
+            .mapNotNull { it.company }
+            .filter { !it.name.isNullOrBlank() }
+            .distinctBy { it.id }
+            .map { PersonRef(it.id.toString(), it.name.orEmpty(), role, igdbLogo(it.logo?.imageId), PersonSource.IGDB_COMPANY) }
+        val developers = companies("Developer") { it.developer }
+        val publishers = companies("Publisher") { it.publisher }
         return MediaDetail(
             summary = g.toSummary(),
             overview = g.summary ?: g.storyline,
@@ -233,14 +242,16 @@ class MediaRepository(
                 g.firstReleaseDate?.let { formatDate(epochToIso(it)) }?.let { "Release" to it },
                 g.platforms.takeIf { it.isNotEmpty() }
                     ?.let { p -> "Platforms" to p.joinToString { it.abbreviation ?: it.name.orEmpty() } },
-                developers.takeIf { it.isNotEmpty() }?.let { "Developer" to it.joinToString() },
-                publishers.takeIf { it.isNotEmpty() }?.let { "Publisher" to it.joinToString() },
             ),
             trailerUrl = g.videos.firstOrNull()?.videoId?.let { "https://www.youtube.com/watch?v=$it" },
             webUrl = g.url,
             webLabel = "IGDB",
             nextEpisodeDate = null,
             nextEpisodeLabel = null,
+            links = listOfNotNull(
+                developers.takeIf { it.isNotEmpty() }?.let { FactLinks(if (it.size == 1) "Developer" else "Developers", it) },
+                publishers.takeIf { it.isNotEmpty() }?.let { FactLinks(if (it.size == 1) "Publisher" else "Publishers", it) },
+            ),
         )
     }
 
@@ -334,6 +345,7 @@ class MediaRepository(
         val p = when (source) {
             PersonSource.TMDB -> tmdbPerson(id)
             PersonSource.OPENLIBRARY -> olAuthor(id)
+            PersonSource.IGDB_COMPANY -> igdbCompany(id)
         }
         p.works.remember()
         cache.write(personKey(source, id), PersonDetail.serializer(), p)
@@ -353,6 +365,26 @@ class MediaRepository(
                 .mapNotNull { it.toSummary() }
                 .distinctBy { it.key }
                 .take(80),
+        )
+    }
+
+    /** A developer or publisher, with the games it worked on (most popular first). */
+    private suspend fun igdbCompany(id: String): PersonDetail = coroutineScope {
+        val client = requireIgdb()
+        val gamesCall = async {
+            client.games(
+                "${IgdbClient.SUMMARY_FIELDS} where involved_companies.company = $id & version_parent = null; " +
+                    "sort total_rating_count desc; limit 100;"
+            )
+        }
+        val c = client.companies("fields name,description,logo.image_id; where id = $id;").firstOrNull()
+            ?: throw NoSuchElementException("Company not found")
+        PersonDetail(
+            name = c.name.orEmpty(),
+            photoUrl = igdbLogo(c.logo?.imageId),
+            bio = c.description?.takeIf { it.isNotBlank() },
+            worksTitle = "Games",
+            works = gamesCall.await().map { it.toSummary() }.distinctBy { it.key },
         )
     }
 

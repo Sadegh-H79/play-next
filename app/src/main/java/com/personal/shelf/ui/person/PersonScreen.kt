@@ -17,6 +17,7 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -34,6 +35,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -117,21 +119,27 @@ fun PersonScreen(
                 ) {
                     item(span = { GridItemSpan(maxLineSpan) }) {
                         var expanded by remember { mutableStateOf(false) }
+                        // Companies get their logo uncropped on a light tile; people get a round photo.
+                        val isCompany = source == PersonSource.IGDB_COMPANY
                         Row {
                             Box(
                                 Modifier
                                     .size(96.dp)
-                                    .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.surfaceVariant),
+                                    .clip(if (isCompany) RoundedCornerShape(16.dp) else CircleShape)
+                                    .background(
+                                        if (isCompany && person.photoUrl != null) Color.White
+                                        else MaterialTheme.colorScheme.surfaceVariant
+                                    ),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                Text(person.name.take(1), style = MaterialTheme.typography.headlineMedium)
-                                if (person.photoUrl != null) {
+                                if (person.photoUrl == null) {
+                                    Text(person.name.take(1), style = MaterialTheme.typography.headlineMedium)
+                                } else {
                                     AsyncImage(
                                         model = person.photoUrl,
                                         contentDescription = person.name,
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.fillMaxSize(),
+                                        contentScale = if (isCompany) ContentScale.Fit else ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize().padding(if (isCompany) 10.dp else 0.dp),
                                     )
                                 }
                             }

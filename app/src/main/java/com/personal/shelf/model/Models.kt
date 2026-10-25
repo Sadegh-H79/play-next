@@ -53,7 +53,8 @@ data class MediaSummary(
 
 fun keyOf(type: MediaType, sourceId: String) = "${type.name}:$sourceId"
 
-enum class PersonSource { TMDB, OPENLIBRARY }
+/** Where a person page comes from. Game companies (developers, publishers) use the same page. */
+enum class PersonSource { TMDB, OPENLIBRARY, IGDB_COMPANY }
 
 @Serializable
 data class PersonRef(
@@ -83,7 +84,12 @@ data class MediaDetail(
     val webLabel: String,
     val nextEpisodeDate: String?,
     val nextEpisodeLabel: String?,
+    /** Facts whose values open a page, e.g. a game's developers and publishers. */
+    val links: List<FactLinks> = emptyList(),
 )
+
+@Serializable
+data class FactLinks(val label: String, val targets: List<PersonRef>)
 
 /** The slower, heavier part of a details page. */
 @Serializable

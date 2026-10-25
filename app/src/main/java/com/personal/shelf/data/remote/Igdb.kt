@@ -22,6 +22,13 @@ interface IgdbApi {
         @Body body: RequestBody,
     ): List<IgdbGame>
 
+    @POST("companies")
+    suspend fun companies(
+        @Header("Client-ID") clientId: String,
+        @Header("Authorization") auth: String,
+        @Body body: RequestBody,
+    ): List<IgdbCompany>
+
     @POST("game_time_to_beats")
     suspend fun timeToBeat(
         @Header("Client-ID") clientId: String,
@@ -56,8 +63,16 @@ data class IgdbNamed(
 )
 
 @Serializable
+data class IgdbCompany(
+    val id: Long = 0,
+    val name: String? = null,
+    val description: String? = null,
+    val logo: IgdbImage? = null,
+)
+
+@Serializable
 data class IgdbInvolvedCompany(
-    val company: IgdbNamed? = null,
+    val company: IgdbCompany? = null,
     val developer: Boolean = false,
     val publisher: Boolean = false,
 )
@@ -93,8 +108,11 @@ data class IgdbTimeToBeat(
     val completely: Long? = null,
 )
 
-fun igdbImage(imageId: String?, size: String = "t_cover_big"): String? =
-    imageId?.takeIf { it.isNotBlank() }?.let { "https://images.igdb.com/igdb/image/upload/$size/$it.jpg" }
+fun igdbImage(imageId: String?, size: String = "t_cover_big", extension: String = "jpg"): String? =
+    imageId?.takeIf { it.isNotBlank() }?.let { "https://images.igdb.com/igdb/image/upload/$size/$it.$extension" }
+
+/** Company logos are often transparent, so they're fetched as PNG. */
+fun igdbLogo(imageId: String?): String? = igdbImage(imageId, "t_logo_med", "png")
 
 /** Keeps the Twitch access token between app launches (it's valid for about two months). */
 interface TokenStore {
@@ -140,6 +158,9 @@ class IgdbClient(
     suspend fun games(query: String): List<IgdbGame> =
         authorized { api.games(clientId, it, body(query)) }
 
+    suspend fun companies(query: String): List<IgdbCompany> =
+        authorized { api.companies(clientId, it, body(query)) }
+
     suspend fun timeToBeat(gameId: String): IgdbTimeToBeat? =
         authorized { api.timeToBeat(clientId, it, body("fields hastily,normally,completely; where game_id = $gameId;")) }
             .firstOrNull()
@@ -149,7 +170,8 @@ class IgdbClient(
         const val DETAIL_FIELDS =
             "fields name,summary,storyline,url,cover.image_id,artworks.image_id,screenshots.image_id," +
                 "first_release_date,platforms.name,platforms.abbreviation,genres.name,total_rating," +
-                "total_rating_count,involved_companies.company.name,involved_companies.developer," +
+                "total_rating_count,involved_companies.company.name,involved_companies.company.logo.image_id," +
+                "involved_companies.developer," +
                 "involved_companies.publisher,videos.video_id;"
         const val SIMILAR_FIELDS =
             "fields similar_games.name,similar_games.cover.image_id,similar_games.first_release_date;"
