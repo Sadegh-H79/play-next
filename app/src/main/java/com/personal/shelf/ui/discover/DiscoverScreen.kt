@@ -1,6 +1,7 @@
 package com.personal.shelf.ui.discover
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -17,6 +18,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.ScrollableTabRow
+import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
@@ -44,7 +47,12 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+/** Discover tabs: null is "All". */
+val discoverTabs: List<MediaType?> = listOf(null) + MediaType.entries
+
 data class DiscoverUiState(
+    val tab: MediaType? = null,
+    /** The rows that belong in the selected tab. */
     val rows: List<DiscoverRow> = emptyList(),
     /** Row id → titles, from the cache or the network. */
     val items: Map<String, List<MediaSummary>> = emptyMap(),
@@ -52,46 +60,59 @@ data class DiscoverUiState(
     val pending: Set<String> = emptySet(),
     val problems: Set<String> = emptySet(),
 ) {
-    val nothingToShow get() = pending.isEmpty() && items.values.all { it.isEmpty() }
+    /** A row's titles as shown in the selected tab (a type tab only shows that type). */
+    fun itemsFor(row: DiscoverRow): List<MediaSummary> =
+        items[row.id].orEmpty().filter { tab == null || it.type == tab }
+
+    val nothingToShow get() = rows.none { it.id in pending || itemsFor(it).isNotEmpty() }
 }
 
 class DiscoverViewModel(private val media: MediaRepository) : ViewModel() {
-    private val rows = media.discoverRows()
+    private val allRows = media.discoverRows()
+    private val tab = MutableStateFlow<MediaType?>(null)
     private val items = MutableStateFlow<Map<String, List<MediaSummary>>>(emptyMap())
-    private val pending = MutableStateFlow(rows.map { it.id }.toSet())
+    private val pending = MutableStateFlow<Set<String>>(emptySet())
     private val problems = MutableStateFlow<Set<String>>(emptySet())
+    private val jobs = mutableMapOf<String, Job>()
 
-    val state = combine(items, pending, problems) { i, p, e -> DiscoverUiState(rows, i, p, e) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DiscoverUiState(rows, pending = pending.value))
+    val state = combine(tab, items, pending, problems) { t, i, p, e ->
+        DiscoverUiState(t, rowsFor(t), i, p, e)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DiscoverUiState(rows = rowsFor(null)))
 
-    private var job: Job? = null
+    private fun rowsFor(t: MediaType?) = allRows.filter { if (t == null) it.inAll else t in it.types }
 
-    init { load(force = false) }
+    init { start(rowsFor(null), force = false) }
 
-    fun refresh() = load(force = true)
+    fun setTab(value: MediaType?) {
+        tab.value = value
+        start(rowsFor(value), force = false)
+    }
+
+    fun refresh() {
+        problems.value = emptySet()
+        start(rowsFor(tab.value), force = true)
+    }
 
     /**
      * Each row first shows what was cached last time (instantly, no network), then refreshes on its
      * own, so a slow source (Open Library can take 15+ seconds) only delays its own row.
+     * Rows already loaded or loading are left alone unless [force] is set.
      */
-    private fun load(force: Boolean) {
-        job?.cancel()
-        problems.value = emptySet()
-        pending.value = rows.map { it.id }.toSet()
-        job = viewModelScope.launch {
-            rows.forEach { row ->
-                launch {
-                    val cached = if (items.value[row.id] == null) media.cachedRow(row) else null
-                    if (cached != null) items.update { it + (row.id to cached.value) }
-                    if (!force && cached != null && !cached.isOlderThan(FRESH_FOR)) {
-                        pending.update { it - row.id }
-                        return@launch
-                    }
-                    runCatching { media.loadRow(row) }
-                        .onSuccess { list -> if (list.isNotEmpty()) items.update { it + (row.id to list) } }
-                        .onFailure { e -> if (e is MissingKeyException) problems.update { it + e.message.orEmpty() } }
+    private fun start(rows: List<DiscoverRow>, force: Boolean) {
+        rows.filter { force || it.id !in jobs }.forEach { row ->
+            jobs[row.id]?.cancel()
+            pending.update { it + row.id }
+            jobs[row.id] = viewModelScope.launch {
+                val cached = if (items.value[row.id] == null) media.cachedRow(row) else null
+                if (cached != null) items.update { it + (row.id to cached.value) }
+                if (!force && cached != null && !cached.isOlderThan(FRESH_FOR)) {
                     pending.update { it - row.id }
+                    return@launch
                 }
+                runCatching { media.loadRow(row) }
+                    .onSuccess { list -> if (list.isNotEmpty()) items.update { it + (row.id to list) } }
+                    .onFailure { e -> if (e is MissingKeyException) problems.update { it + e.message.orEmpty() } }
+                pending.update { it - row.id }
             }
         }
     }
@@ -110,12 +131,27 @@ fun DiscoverScreen(onOpen: (MediaType, String) -> Unit) {
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text("Discover") },
-                actions = {
-                    IconButton(onClick = vm::refresh) { Icon(Icons.Outlined.Refresh, contentDescription = "Refresh") }
-                },
-            )
+            Column {
+                TopAppBar(
+                    title = { Text("Discover") },
+                    actions = {
+                        IconButton(onClick = vm::refresh) { Icon(Icons.Outlined.Refresh, contentDescription = "Refresh") }
+                    },
+                )
+                ScrollableTabRow(
+                    selectedTabIndex = discoverTabs.indexOf(state.tab),
+                    edgePadding = 16.dp,
+                    divider = {},
+                ) {
+                    discoverTabs.forEach { t ->
+                        Tab(
+                            selected = state.tab == t,
+                            onClick = { vm.setTab(t) },
+                            text = { Text(t?.plural ?: "All") },
+                        )
+                    }
+                }
+            }
         },
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
     ) { padding ->
@@ -131,13 +167,13 @@ fun DiscoverScreen(onOpen: (MediaType, String) -> Unit) {
         }
         Box(Modifier.padding(padding).fillMaxSize()) {
             LazyColumn(
-                contentPadding = PaddingValues(bottom = 24.dp),
+                contentPadding = PaddingValues(top = 4.dp, bottom = 24.dp),
                 modifier = Modifier.fillMaxSize(),
             ) {
-                val visible = state.rows.filter { !state.items[it.id].isNullOrEmpty() || it.id in state.pending }
+                val visible = state.rows.filter { state.itemsFor(it).isNotEmpty() || it.id in state.pending }
                 items(visible, key = { it.id }) { row ->
-                    val rowItems = state.items[row.id]
-                    if (rowItems.isNullOrEmpty()) {
+                    val rowItems = state.itemsFor(row)
+                    if (rowItems.isEmpty()) {
                         PlaceholderRow(row.title)
                     } else {
                         MediaRow(
@@ -151,7 +187,7 @@ fun DiscoverScreen(onOpen: (MediaType, String) -> Unit) {
                 }
             }
             // Cached rows are on screen but fresher ones are still coming.
-            if (state.pending.any { !state.items[it].isNullOrEmpty() }) {
+            if (state.rows.any { it.id in state.pending && state.itemsFor(it).isNotEmpty() }) {
                 LinearProgressIndicator(Modifier.fillMaxWidth().align(Alignment.TopCenter))
             }
         }

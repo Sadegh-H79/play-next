@@ -45,8 +45,18 @@ class MissingKeyException(service: String, key: String) :
 /** [complete] is false while some sources are still loading; their results are added as they arrive. */
 data class SearchResult(val items: List<MediaSummary>, val problems: List<String>, val complete: Boolean = true)
 
-/** One row of the Discover tab. Rows load independently so a slow source doesn't hold up the rest. */
-class DiscoverRow(val id: String, val title: String, internal val load: suspend () -> List<MediaSummary>)
+/**
+ * One row of the Discover tab. Rows load independently so a slow source doesn't hold up the rest.
+ * [types] decides which Discover tabs show the row; rows with [inAll] false only appear in their
+ * type's tab (and are only downloaded once that tab is opened).
+ */
+class DiscoverRow(
+    val id: String,
+    val title: String,
+    val types: Set<MediaType>,
+    val inAll: Boolean = true,
+    internal val load: suspend () -> List<MediaSummary>,
+)
 
 /** Talks to TMDB, IGDB and Open Library and maps everything to one shared model. */
 class MediaRepository(
@@ -415,34 +425,52 @@ class MediaRepository(
         val today = LocalDate.now()
         val now = System.currentTimeMillis() / 1000
         val sixMonthsAgo = now - 182L * 24 * 3600
+        val movie = setOf(MediaType.MOVIE)
+        val series = setOf(MediaType.SERIES)
+        val game = setOf(MediaType.GAME)
         return listOf(
-            DiscoverRow("trending", "Trending this week") { requireTmdb().trending().results.mapNotNull { it.toSummary() } },
-            DiscoverRow("upcoming-movies", "Upcoming movies") {
+            DiscoverRow("trending", "Trending this week", movie + series) {
+                requireTmdb().trending().results.mapNotNull { it.toSummary() }
+            },
+            DiscoverRow("upcoming-movies", "Upcoming movies", movie) {
                 requireTmdb().upcomingMovies(region).results
                     .mapNotNull { it.toSummary(MediaType.MOVIE) }
                     .filter { s -> parseDate(s.releaseDate)?.isBefore(today) == false }
                     .sortedBy { it.releaseDate }
             },
-            DiscoverRow("popular-movies", "Popular movies") {
+            DiscoverRow("popular-movies", "Popular movies", movie) {
                 requireTmdb().popularMovies(region).results.mapNotNull { it.toSummary(MediaType.MOVIE) }
             },
-            DiscoverRow("popular-series", "Popular series") {
+            DiscoverRow("top-movies", "Top rated movies", movie, inAll = false) {
+                requireTmdb().topRatedMovies(region).results.mapNotNull { it.toSummary(MediaType.MOVIE) }
+            },
+            DiscoverRow("popular-series", "Popular series", series) {
                 requireTmdb().popularSeries().results.mapNotNull { it.toSummary(MediaType.SERIES) }
             },
-            DiscoverRow("airing-series", "Airing this week") {
+            DiscoverRow("airing-series", "Airing this week", series) {
                 requireTmdb().airingSeries().results.mapNotNull { it.toSummary(MediaType.SERIES) }
             },
-            DiscoverRow("anticipated-games", "Anticipated games") {
+            DiscoverRow("top-series", "Top rated series", series, inAll = false) {
+                requireTmdb().topRatedSeries().results.mapNotNull { it.toSummary(MediaType.SERIES) }
+            },
+            DiscoverRow("anticipated-games", "Anticipated games", game) {
                 requireIgdb().games(
                     "${IgdbClient.SUMMARY_FIELDS} where first_release_date > $now & hypes > 3 & version_parent = null; sort hypes desc; limit 20;"
                 ).map { it.toSummary() }.sortedBy { it.releaseDate }
             },
-            DiscoverRow("new-games", "Popular new games") {
+            DiscoverRow("new-games", "Popular new games", game) {
                 requireIgdb().games(
                     "${IgdbClient.SUMMARY_FIELDS} where first_release_date > $sixMonthsAgo & first_release_date < $now & total_rating_count > 3 & version_parent = null; sort total_rating_count desc; limit 20;"
                 ).map { it.toSummary() }
             },
-            DiscoverRow("trending-books", "Trending books") { openLibrary.trending("weekly", 20).works.map { it.toSummary() } },
+            DiscoverRow("top-games", "Top rated games", game, inAll = false) {
+                requireIgdb().games(
+                    "${IgdbClient.SUMMARY_FIELDS} where total_rating_count > 300 & version_parent = null; sort total_rating desc; limit 30;"
+                ).map { it.toSummary() }
+            },
+            DiscoverRow("trending-books", "Trending books", setOf(MediaType.BOOK)) {
+                openLibrary.trending("weekly", 20).works.map { it.toSummary() }
+            },
         )
     }
 

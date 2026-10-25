@@ -39,6 +39,18 @@ interface TmdbApi {
 
     @GET("tv/on_the_air")
     suspend fun airingSeries(): TmdbPage<TmdbItem>
+
+    @GET("movie/top_rated")
+    suspend fun topRatedMovies(@Query("region") region: String?): TmdbPage<TmdbItem>
+
+    @GET("tv/top_rated")
+    suspend fun topRatedSeries(): TmdbPage<TmdbItem>
+
+    @GET("movie/{id}/recommendations")
+    suspend fun movieRecommendations(@Path("id") id: String): TmdbPage<TmdbItem>
+
+    @GET("tv/{id}/recommendations")
+    suspend fun tvRecommendations(@Path("id") id: String): TmdbPage<TmdbItem>
 }
 
 /** Accepts either the v3 API key or the v4 read-access token. */
