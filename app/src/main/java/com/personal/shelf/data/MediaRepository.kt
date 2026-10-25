@@ -23,6 +23,7 @@ import com.personal.shelf.model.PersonDetail
 import com.personal.shelf.model.PersonRef
 import com.personal.shelf.model.PersonSource
 import com.personal.shelf.model.ReleaseInfo
+import com.personal.shelf.model.SeasonInfo
 import com.personal.shelf.model.formatDate
 import com.personal.shelf.model.parseDate
 import kotlinx.coroutines.async
@@ -209,6 +210,10 @@ class MediaRepository(
             webLabel = "TMDB",
             nextEpisodeDate = next?.airDate,
             nextEpisodeLabel = next?.let { episodeLabel(it.seasonNumber, it.episodeNumber, it.name) },
+            seasons = d.seasons
+                .filter { it.seasonNumber > 0 && it.episodeCount > 0 } // Season 0 is "Specials".
+                .sortedBy { it.seasonNumber }
+                .map { SeasonInfo(it.seasonNumber, it.episodeCount, it.name) },
         )
     }
 

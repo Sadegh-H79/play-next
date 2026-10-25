@@ -41,6 +41,9 @@ data class BackupItem(
     val nextEpisodeDate: String? = null,
     val nextEpisodeLabel: String? = null,
     val notifiedFor: String? = null,
+    // Added later; optional, so older backup files still import (and older app versions ignore them).
+    val watchedSeason: Int? = null,
+    val watchedEpisode: Int? = null,
 )
 
 /** Collections are matched by name on import, since their database ids differ between installs. */
@@ -144,9 +147,11 @@ class BackupRepository(
 private fun SavedItem.toBackup() = BackupItem(
     id, type, sourceId, title, year, posterUrl, releaseDate, status, rating,
     addedAt, updatedAt, nextEpisodeDate, nextEpisodeLabel, notifiedFor,
+    watchedSeason, watchedEpisode,
 )
 
 private fun BackupItem.toSaved() = SavedItem(
     id, type, sourceId, title, year, posterUrl, releaseDate, status, rating,
     addedAt, updatedAt, nextEpisodeDate, nextEpisodeLabel, notifiedFor,
+    watchedSeason, watchedEpisode,
 )

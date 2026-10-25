@@ -13,11 +13,15 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -36,8 +40,10 @@ import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -75,6 +81,7 @@ import com.personal.shelf.data.local.CollectionWithCount
 import com.personal.shelf.data.local.SavedItem
 import com.personal.shelf.data.local.statusValue
 import com.personal.shelf.data.local.toSummary
+import com.personal.shelf.model.EpisodeProgress
 import com.personal.shelf.model.Loadable
 import com.personal.shelf.model.MediaDetail
 import com.personal.shelf.model.MediaExtras
@@ -83,6 +90,7 @@ import com.personal.shelf.model.MediaType
 import com.personal.shelf.model.PersonRef
 import com.personal.shelf.model.PersonSource
 import com.personal.shelf.model.ReleaseInfo
+import com.personal.shelf.model.SeasonInfo
 import com.personal.shelf.model.Status
 import com.personal.shelf.model.countdown
 import com.personal.shelf.model.keyOf
@@ -174,6 +182,10 @@ class DetailViewModel(
         viewModelScope.launch { library.setRating(key, stars) }
     }
 
+    fun setProgress(progress: EpisodeProgress?) {
+        viewModelScope.launch { library.setProgress(key, progress?.season, progress?.episode) }
+    }
+
     fun remove() {
         viewModelScope.launch { library.remove(key) }
     }
@@ -246,6 +258,7 @@ fun DetailScreen(
                 onStatus = vm::setStatus,
                 onRemove = vm::remove,
                 onRating = vm::setRating,
+                onProgress = vm::setProgress,
                 onCollections = { showCollections = true },
                 onOpen = onOpen,
                 onPerson = onPerson,
@@ -278,6 +291,7 @@ private fun DetailContent(
     onStatus: (Status) -> Unit,
     onRemove: () -> Unit,
     onRating: (Int?) -> Unit,
+    onProgress: (EpisodeProgress?) -> Unit,
     onCollections: () -> Unit,
     onOpen: (MediaType, String) -> Unit,
     onPerson: (PersonSource, String) -> Unit,
@@ -285,6 +299,9 @@ private fun DetailContent(
     val context = LocalContext.current
     val type = summary.type
     val loadedExtras = (extras as? Loadable.Loaded)?.value
+    var pickingEpisode by remember { mutableStateOf(false) }
+    val seasons = detail?.seasons.orEmpty()
+    val progress = saved?.let { EpisodeProgress.of(it.watchedSeason, it.watchedEpisode) }
     fun openUrl(url: String) {
         runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
     }
@@ -395,6 +412,19 @@ private fun DetailContent(
                         }
                     }
                 }
+            }
+        }
+
+        // Series progress, while watching
+        if (type == MediaType.SERIES && saved?.statusValue == Status.IN_PROGRESS) {
+            item {
+                ProgressCard(
+                    progress = progress,
+                    seasons = seasons,
+                    onPick = { pickingEpisode = true },
+                    onNext = { onProgress(progress?.next(seasons) ?: EpisodeProgress.first(seasons)) },
+                    onFinished = { onStatus(Status.DONE) },
+                )
             }
         }
 
@@ -534,6 +564,127 @@ private fun DetailContent(
             }
         }
     }
+
+    if (pickingEpisode && seasons.isNotEmpty()) {
+        EpisodePicker(
+            seasons = seasons,
+            current = progress,
+            onPick = { onProgress(it); pickingEpisode = false },
+            onClear = { onProgress(null); pickingEpisode = false },
+            onDismiss = { pickingEpisode = false },
+        )
+    }
+}
+
+/** "Watched up to S2 E5 · 14 of 30 episodes", with buttons to pick an episode or move on by one. */
+@Composable
+private fun ProgressCard(
+    progress: EpisodeProgress?,
+    seasons: List<SeasonInfo>,
+    onPick: () -> Unit,
+    onNext: () -> Unit,
+    onFinished: () -> Unit,
+) {
+    val total = seasons.sumOf { it.episodeCount }
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 4.dp),
+    ) {
+        Column(Modifier.padding(14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = progress?.let { "Watched up to ${it.label}" } ?: "Which episode are you on?",
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                    if (progress != null && total > 0) {
+                        Text(
+                            text = "${progress.watchedCount(seasons).coerceAtMost(total)} of $total episodes",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                // The picker needs the season list, which arrives with the details.
+                TextButton(onClick = onPick, enabled = seasons.isNotEmpty()) { Text(if (progress == null) "Set" else "Change") }
+                if (progress == null || !progress.isLast(seasons)) {
+                    IconButton(onClick = onNext) { Icon(Icons.Outlined.Add, contentDescription = "Watched next episode") }
+                }
+            }
+            if (progress != null && total > 0) {
+                Spacer(Modifier.height(8.dp))
+                LinearProgressIndicator(
+                    progress = { progress.watchedCount(seasons).toFloat() / total },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            if (progress != null && progress.isLast(seasons)) {
+                TextButton(onClick = onFinished, modifier = Modifier.padding(top = 4.dp)) {
+                    Text("That's the last episode. Mark as watched")
+                }
+            }
+        }
+    }
+}
+
+/** Pick a season, then tap the last episode you watched. */
+@Composable
+private fun EpisodePicker(
+    seasons: List<SeasonInfo>,
+    current: EpisodeProgress?,
+    onPick: (EpisodeProgress) -> Unit,
+    onClear: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var season by remember {
+        mutableStateOf(seasons.firstOrNull { it.number == current?.season } ?: seasons.first())
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Watched up to…") },
+        text = {
+            Column {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(seasons, key = { it.number }) { s ->
+                        FilterChip(
+                            selected = s.number == season.number,
+                            onClick = { season = s },
+                            label = { Text("Season ${s.number}") },
+                        )
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                LazyVerticalGrid(
+                    columns = GridCells.Adaptive(48.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.heightIn(max = 280.dp),
+                ) {
+                    items((1..season.episodeCount).toList()) { ep ->
+                        val watched = current != null &&
+                            (season.number < current.season || (season.number == current.season && ep <= current.episode))
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (watched) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+                            contentColor = if (watched) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier
+                                .height(44.dp)
+                                .clickable { onPick(EpisodeProgress(season.number, ep)) },
+                        ) {
+                            Box(contentAlignment = Alignment.Center) { Text("$ep", style = MaterialTheme.typography.labelLarge) }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        dismissButton = if (current != null) {
+            { TextButton(onClick = onClear) { Text("Clear") } }
+        } else null,
+    )
 }
 
 @Composable

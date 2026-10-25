@@ -61,6 +61,7 @@ import com.personal.shelf.data.LibraryRepository
 import com.personal.shelf.data.local.SavedItem
 import com.personal.shelf.data.local.mediaType
 import com.personal.shelf.data.local.statusValue
+import com.personal.shelf.model.EpisodeProgress
 import com.personal.shelf.model.MediaType
 import com.personal.shelf.model.Status
 import com.personal.shelf.model.UpcomingItem
@@ -285,7 +286,9 @@ private fun LibraryCard(
             title = item.title,
             subtitle = listOfNotNull(
                 item.mediaType.label,
-                item.year,
+                // A series you're watching shows where you are instead of its year.
+                EpisodeProgress.of(item.watchedSeason, item.watchedEpisode)
+                    ?.takeIf { item.statusValue == Status.IN_PROGRESS }?.label ?: item.year,
                 item.rating?.let { "★".repeat(it) },
             ).joinToString(" · "),
             posterUrl = item.posterUrl,

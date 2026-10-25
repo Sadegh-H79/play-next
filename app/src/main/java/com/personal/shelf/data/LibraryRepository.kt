@@ -47,9 +47,24 @@ class LibraryRepository(
                 nextEpisodeDate = release?.nextEpisodeDate ?: existing?.nextEpisodeDate,
                 nextEpisodeLabel = release?.nextEpisodeLabel ?: existing?.nextEpisodeLabel,
                 notifiedFor = existing?.notifiedFor,
+                watchedSeason = existing?.watchedSeason,
+                watchedEpisode = existing?.watchedEpisode,
             )
         )
         refreshWidget()
+    }
+
+    /** Series progress: the last episode watched, or null to clear it. */
+    suspend fun setProgress(id: String, season: Int?, episode: Int?) {
+        dao.get(id)?.let {
+            dao.upsert(
+                it.copy(
+                    watchedSeason = season,
+                    watchedEpisode = episode.takeIf { season != null },
+                    updatedAt = System.currentTimeMillis(),
+                )
+            )
+        }
     }
 
     suspend fun setStatus(id: String, status: Status) {

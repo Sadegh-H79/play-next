@@ -86,7 +86,42 @@ data class MediaDetail(
     val nextEpisodeLabel: String?,
     /** Facts whose values open a page, e.g. a game's developers and publishers. */
     val links: List<FactLinks> = emptyList(),
+    /** A series' seasons (specials left out), for tracking which episode you're on. */
+    val seasons: List<SeasonInfo> = emptyList(),
 )
+
+@Serializable
+data class SeasonInfo(val number: Int, val episodeCount: Int, val name: String? = null)
+
+/** Where you are in a series: the last episode you watched. */
+data class EpisodeProgress(val season: Int, val episode: Int) {
+    val label: String get() = "S$season E$episode"
+
+    /** Episodes watched so far, counting every earlier season in full. */
+    fun watchedCount(seasons: List<SeasonInfo>): Int =
+        seasons.filter { it.number < season }.sumOf { it.episodeCount } + episode
+
+    /** The episode after this one, moving on to the next season when this one is finished. */
+    fun next(seasons: List<SeasonInfo>): EpisodeProgress {
+        val count = seasons.firstOrNull { it.number == season }?.episodeCount
+        if (count == null || episode < count) return copy(episode = episode + 1)
+        val nextSeason = seasons.filter { it.number > season }.minByOrNull { it.number } ?: return this
+        return EpisodeProgress(nextSeason.number, 1)
+    }
+
+    fun isLast(seasons: List<SeasonInfo>): Boolean {
+        val last = seasons.maxByOrNull { it.number } ?: return false
+        return season == last.number && episode >= last.episodeCount
+    }
+
+    companion object {
+        fun of(season: Int?, episode: Int?) =
+            if (season != null && episode != null) EpisodeProgress(season, episode) else null
+
+        /** Where a series starts: the first episode of its first regular season. */
+        fun first(seasons: List<SeasonInfo>) = EpisodeProgress(seasons.minOfOrNull { it.number } ?: 1, 1)
+    }
+}
 
 @Serializable
 data class FactLinks(val label: String, val targets: List<PersonRef>)

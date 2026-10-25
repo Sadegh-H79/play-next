@@ -116,6 +116,13 @@ data class TmdbEpisode(
 )
 
 @Serializable
+data class TmdbSeason(
+    @SerialName("season_number") val seasonNumber: Int = 0,
+    @SerialName("episode_count") val episodeCount: Int = 0,
+    val name: String? = null,
+)
+
+@Serializable
 data class TmdbDetail(
     val id: Long = 0,
     val title: String? = null,
@@ -137,6 +144,7 @@ data class TmdbDetail(
     val networks: List<TmdbNamed> = emptyList(),
     @SerialName("created_by") val createdBy: List<TmdbItem> = emptyList(),
     @SerialName("next_episode_to_air") val nextEpisodeToAir: TmdbEpisode? = null,
+    val seasons: List<TmdbSeason> = emptyList(),
     val videos: TmdbVideos? = null,
     val credits: TmdbCredits? = null,
     val recommendations: TmdbPage<TmdbItem>? = null,

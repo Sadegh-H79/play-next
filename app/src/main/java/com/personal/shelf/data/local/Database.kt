@@ -9,6 +9,8 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.RoomDatabase
 import androidx.room.Upsert
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import com.personal.shelf.model.MediaSummary
 import com.personal.shelf.model.MediaType
 import com.personal.shelf.model.Status
@@ -33,6 +35,9 @@ data class SavedItem(
     val nextEpisodeLabel: String?,
     /** Tag of the last reminder sent, so each release only notifies once. */
     val notifiedFor: String?,
+    /** Series progress: the last episode watched (season and episode number). Added in version 2. */
+    val watchedSeason: Int? = null,
+    val watchedEpisode: Int? = null,
 )
 
 // Kept outside the entity so Room never mistakes them for columns.
@@ -133,9 +138,20 @@ interface LibraryDao {
 
 @Database(
     entities = [SavedItem::class, CollectionEntity::class, CollectionItem::class],
-    version = 1,
+    version = 2,
     exportSchema = true,
 )
 abstract class ShelfDatabase : RoomDatabase() {
     abstract fun libraryDao(): LibraryDao
+}
+
+/**
+ * Version 1 → 2: adds series progress ("watched up to S2E5"). Both columns are nullable with no
+ * default, matching how Room declares `Int?` fields, and existing rows keep everything they had.
+ */
+val MIGRATION_1_2 = object : Migration(1, 2) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE `items` ADD COLUMN `watchedSeason` INTEGER")
+        db.execSQL("ALTER TABLE `items` ADD COLUMN `watchedEpisode` INTEGER")
+    }
 }
