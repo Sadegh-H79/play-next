@@ -33,10 +33,26 @@ android {
         buildConfigField("String", "IGDB_CLIENT_SECRET", "\"${secret("IGDB_CLIENT_SECRET")}\"")
     }
 
+    // Every build must be signed with the same key, or a new APK can't install over the old one
+    // (and uninstalling wipes the library). Locally that's the standard debug keystore
+    // (~/.android/debug.keystore). CI restores a copy of it from the SHELF_KEYSTORE_BASE64 secret
+    // and points SHELF_KEYSTORE_FILE at it.
+    signingConfigs {
+        val keystore = secret("SHELF_KEYSTORE_FILE")
+        if (keystore.isNotEmpty()) {
+            getByName("debug") {
+                storeFile = file(keystore)
+                storePassword = secret("SHELF_KEYSTORE_PASSWORD").ifEmpty { "android" }
+                keyAlias = secret("SHELF_KEY_ALIAS").ifEmpty { "androiddebugkey" }
+                keyPassword = secret("SHELF_KEY_PASSWORD").ifEmpty { "android" }
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
-            // Personal-use build: signed with the debug key so it installs directly.
+            // Personal-use build: signed with the same key as debug builds so it installs directly.
             signingConfig = signingConfigs.getByName("debug")
         }
     }
@@ -52,6 +68,11 @@ android {
         compose = true
         buildConfig = true
     }
+}
+
+// Room writes each database version's schema to app/schemas so migrations can be checked against it.
+ksp {
+    arg("room.schemaLocation", "$projectDir/schemas")
 }
 
 dependencies {
