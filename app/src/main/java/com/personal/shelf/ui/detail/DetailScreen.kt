@@ -13,6 +13,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -27,6 +29,7 @@ import androidx.compose.foundation.layout.requiredHeight
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -130,6 +133,7 @@ import com.personal.shelf.model.MediaSummary
 import com.personal.shelf.model.MediaType
 import com.personal.shelf.model.PersonRef
 import com.personal.shelf.model.PersonSource
+import com.personal.shelf.model.PlatformRef
 import com.personal.shelf.ui.PriorityPicker
 import com.personal.shelf.model.ReleaseInfo
 import com.personal.shelf.model.SeasonInfo
@@ -657,10 +661,13 @@ private fun DetailContent(
 
         // Facts
         val facts = detail?.facts.orEmpty() + loadedExtras?.extraFacts.orEmpty()
-        if (detail != null && (facts.isNotEmpty() || detail.links.isNotEmpty())) {
+        if (detail != null && (facts.isNotEmpty() || detail.links.isNotEmpty() || detail.platforms.isNotEmpty())) {
             item {
                 Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                     facts.forEach { (label, value) -> FactRow(label) { Text(text = value, style = MaterialTheme.typography.bodyMedium) } }
+                    if (detail.platforms.isNotEmpty()) {
+                        FactRow("Platforms") { PlatformLogos(detail.platforms) }
+                    }
                     detail.links.forEach { link ->
                         FactRow(link.label) {
                             Column {
@@ -996,6 +1003,42 @@ private fun FactRow(label: String, value: @Composable () -> Unit) {
             modifier = Modifier.width(120.dp),
         )
         value()
+    }
+}
+
+/**
+ * A game's platforms as logos on small light tiles (IGDB's logos are made for light backgrounds).
+ * A platform without a logo shows its short name instead.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PlatformLogos(platforms: List<PlatformRef>) {
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        platforms.forEach { platform ->
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .height(30.dp)
+                    .widthIn(min = 30.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(if (platform.logoUrl != null) Color.White.copy(alpha = 0.92f) else MaterialTheme.colorScheme.surfaceVariant)
+                    .padding(horizontal = 6.dp, vertical = 4.dp),
+            ) {
+                if (platform.logoUrl != null) {
+                    AsyncImage(
+                        model = platform.logoUrl,
+                        contentDescription = platform.name ?: platform.label,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.height(22.dp).widthIn(max = 64.dp),
+                    )
+                } else {
+                    Text(platform.label, style = MaterialTheme.typography.labelMedium)
+                }
+            }
+        }
     }
 }
 

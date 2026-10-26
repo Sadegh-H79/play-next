@@ -60,6 +60,8 @@ data class IgdbNamed(
     val id: Long = 0,
     val name: String? = null,
     val abbreviation: String? = null,
+    /** Only asked for on platforms (a console or store logo). */
+    @SerialName("platform_logo") val platformLogo: IgdbImage? = null,
 )
 
 @Serializable
@@ -169,7 +171,7 @@ class IgdbClient(
         const val SUMMARY_FIELDS = "fields name,cover.image_id,first_release_date;"
         const val DETAIL_FIELDS =
             "fields name,summary,storyline,url,cover.image_id,artworks.image_id,screenshots.image_id," +
-                "first_release_date,platforms.name,platforms.abbreviation,genres.name,total_rating," +
+                "first_release_date,platforms.name,platforms.abbreviation,platforms.platform_logo.image_id,genres.name,total_rating," +
                 "total_rating_count,involved_companies.company.name,involved_companies.company.logo.image_id," +
                 "involved_companies.developer," +
                 "involved_companies.publisher,videos.video_id;"

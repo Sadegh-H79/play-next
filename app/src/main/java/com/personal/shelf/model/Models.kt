@@ -87,6 +87,8 @@ data class MediaDetail(
     val seasons: List<SeasonInfo> = emptyList(),
     /** A series that is still running (more episodes may come), so finishing it can mean "for now". */
     val ongoing: Boolean = false,
+    /** A game's platforms, shown as logos. */
+    val platforms: List<PlatformRef> = emptyList(),
 )
 
 @Serializable
@@ -183,3 +185,7 @@ fun countdown(date: LocalDate, today: LocalDate = LocalDate.now()): String {
 const val PRIORITY_MIN = 1
 const val PRIORITY_MAX = 10
 const val PRIORITY_DEFAULT = 5
+
+/** A game platform: a short [label] ("PS5"), its full [name] if known, and its logo. */
+@Serializable
+data class PlatformRef(val label: String, val name: String? = null, val logoUrl: String? = null)

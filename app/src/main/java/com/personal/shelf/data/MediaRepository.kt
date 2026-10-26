@@ -17,6 +17,7 @@ import com.personal.shelf.model.MediaType
 import com.personal.shelf.model.PersonDetail
 import com.personal.shelf.model.PersonRef
 import com.personal.shelf.model.PersonSource
+import com.personal.shelf.model.PlatformRef
 import com.personal.shelf.model.ReleaseInfo
 import com.personal.shelf.model.SeasonInfo
 import com.personal.shelf.model.formatDate
@@ -277,9 +278,9 @@ class MediaRepository(
             genres = g.genres.mapNotNull { it.name },
             facts = listOfNotNull(
                 g.firstReleaseDate?.let { formatDate(epochToIso(it)) }?.let { "Release" to it },
-                g.platforms.takeIf { it.isNotEmpty() }
-                    ?.let { p -> "Platforms" to p.joinToString { it.abbreviation ?: it.name.orEmpty() } },
             ),
+            // Shown as logos on the page; names stay for screen readers and logo-less platforms.
+            platforms = g.platforms.map { PlatformRef(it.abbreviation ?: it.name.orEmpty(), it.name, igdbLogo(it.platformLogo?.imageId)) },
             trailerUrl = g.videos.firstOrNull()?.videoId?.let { "https://www.youtube.com/watch?v=$it" },
             webUrl = g.url,
             webLabel = "IGDB",
