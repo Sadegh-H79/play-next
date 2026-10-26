@@ -123,6 +123,7 @@ import com.personal.shelf.model.MediaSummary
 import com.personal.shelf.model.MediaType
 import com.personal.shelf.model.PersonRef
 import com.personal.shelf.model.PersonSource
+import com.personal.shelf.model.Priority
 import com.personal.shelf.model.ReleaseInfo
 import com.personal.shelf.model.SeasonInfo
 import com.personal.shelf.model.Status
@@ -219,6 +220,10 @@ class DetailViewModel(
         viewModelScope.launch { library.setRating(key, stars) }
     }
 
+    fun setPriority(priority: Priority) {
+        viewModelScope.launch { library.setPriority(key, priority.value) }
+    }
+
     fun setFollow(follow: Boolean) {
         viewModelScope.launch { library.setFollowNewEpisodes(key, follow) }
     }
@@ -310,6 +315,7 @@ fun DetailScreen(
                 onRetry = vm::load,
                 onStatus = setStatus,
                 onFollow = vm::setFollow,
+                onPriority = vm::setPriority,
                 onRemove = vm::remove,
                 onRating = vm::setRating,
                 onProgress = vm::setProgress,
@@ -360,6 +366,7 @@ private fun DetailContent(
     onRetry: () -> Unit,
     onStatus: (Status) -> Unit,
     onFollow: (Boolean) -> Unit,
+    onPriority: (Priority) -> Unit,
     onRemove: () -> Unit,
     onRating: (Int?) -> Unit,
     onProgress: (EpisodeProgress?) -> Unit,
@@ -525,6 +532,23 @@ private fun DetailContent(
                         }
                         IconButton(onClick = onRemove) {
                             Icon(Icons.Outlined.Delete, contentDescription = "Remove from library")
+                        }
+                    }
+                    if (saved.statusValue == Status.WANT) {
+                        val current = Priority.of(saved.priority)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.padding(top = 8.dp),
+                        ) {
+                            Text("Priority", style = MaterialTheme.typography.labelLarge)
+                            Priority.entries.forEach { p ->
+                                FilterChip(
+                                    selected = p == current,
+                                    onClick = { onPriority(p) },
+                                    label = { Text(p.label) },
+                                )
+                            }
                         }
                     }
                     // You can rate something you're partway through as well as something finished.

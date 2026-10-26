@@ -178,3 +178,14 @@ fun countdown(date: LocalDate, today: LocalDate = LocalDate.now()): String {
         else -> date.format(DateTimeFormatter.ofPattern("MMM d, yyyy"))
     }
 }
+
+/** How soon you want to get to something on your To watch/play list. Stored as [value] (null = Normal). */
+enum class Priority(val value: Int, val label: String) {
+    HIGH(1, "High"),
+    NORMAL(0, "Normal"),
+    LOW(-1, "Low");
+
+    companion object {
+        fun of(value: Int?): Priority = entries.firstOrNull { it.value == (value ?: 0) } ?: NORMAL
+    }
+}

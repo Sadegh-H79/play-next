@@ -3,6 +3,7 @@ package com.personal.shelf.ui.library
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -26,6 +27,7 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Search
@@ -33,6 +35,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -53,6 +56,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
@@ -66,6 +70,7 @@ import com.personal.shelf.data.local.mediaType
 import com.personal.shelf.data.local.statusValue
 import com.personal.shelf.model.EpisodeProgress
 import com.personal.shelf.model.MediaType
+import com.personal.shelf.model.Priority
 import com.personal.shelf.model.Status
 import com.personal.shelf.model.UpcomingItem
 import com.personal.shelf.model.countdown
@@ -104,10 +109,13 @@ class LibraryViewModel(
 
     val state = combine(library.items, type, status) { all, t, s ->
         val inStatus = all.filter { it.statusValue == s }
+        val shown = inStatus.filter { t == null || it.mediaType == t }
         LibraryState(
             type = t,
             status = s,
-            items = inStatus.filter { t == null || it.mediaType == t },
+            // The to watch/play list is in priority order (the list is already newest first,
+            // and the sort is stable, so within a priority the newest stays first).
+            items = if (s == Status.WANT) shown.sortedByDescending { it.priority ?: 0 } else shown,
             counts = inStatus.groupingBy<SavedItem, MediaType?> { it.mediaType }.eachCount() + (null to inStatus.size),
             upNext = upcomingFrom(all),
             isEmpty = all.isEmpty(),
@@ -118,6 +126,7 @@ class LibraryViewModel(
     fun setStatus(value: Status) { status.value = value }
 
     fun changeStatus(item: SavedItem, value: Status) = viewModelScope.launch { library.setStatus(item.id, value) }
+    fun setPriority(item: SavedItem, value: Priority) = viewModelScope.launch { library.setPriority(item.id, value.value) }
     fun remove(item: SavedItem) = viewModelScope.launch { library.remove(item.id) }
 
     /** One-off messages for the snackbar (backup results). */
@@ -274,6 +283,7 @@ fun LibraryScreen(
                     item = item,
                     onOpen = { onOpen(item.mediaType, item.sourceId) },
                     onStatus = { vm.changeStatus(item, it) },
+                    onPriority = { vm.setPriority(item, it) },
                     onRemove = { vm.remove(item) },
                 )
             }
@@ -281,16 +291,20 @@ fun LibraryScreen(
     }
 }
 
-/** Poster with a long-press menu for quickly changing status, like Sequel. */
+/** Poster with a long-press menu for quickly changing status (and priority), like Sequel. */
 @Composable
 private fun LibraryCard(
     item: SavedItem,
     onOpen: () -> Unit,
     onStatus: (Status) -> Unit,
+    onPriority: (Priority) -> Unit,
     onRemove: () -> Unit,
 ) {
     var menu by remember { mutableStateOf(false) }
+    val wanted = item.statusValue == Status.WANT
+    val priority = Priority.of(item.priority)
     Box {
+        if (wanted && priority != Priority.NORMAL) PriorityBadge(priority, Modifier.align(Alignment.TopStart).zIndex(1f))
         PosterCard(
             title = item.title,
             subtitle = listOfNotNull(
@@ -305,6 +319,16 @@ private fun LibraryCard(
             onLongClick = { menu = true },
         )
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            if (wanted) {
+                Priority.entries.forEach { p ->
+                    DropdownMenuItem(
+                        text = { Text("${p.label} priority") },
+                        trailingIcon = { if (p == priority) Icon(Icons.Outlined.Check, contentDescription = "Current") },
+                        onClick = { menu = false; onPriority(p) },
+                    )
+                }
+                HorizontalDivider()
+            }
             Status.entries.filter { it != item.statusValue }.forEach { s ->
                 DropdownMenuItem(
                     text = { Text("Move to ${s.labelFor(item.mediaType)}") },
@@ -318,6 +342,24 @@ private fun LibraryCard(
             )
         }
     }
+}
+
+/** A small "High" / "Low" tag on the poster's corner (Normal has none). */
+@Composable
+fun PriorityBadge(priority: Priority, modifier: Modifier = Modifier) {
+    val high = priority == Priority.HIGH
+    Text(
+        text = priority.label,
+        style = MaterialTheme.typography.labelSmall,
+        color = if (high) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+        modifier = modifier
+            .padding(6.dp)
+            .background(
+                if (high) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+                RoundedCornerShape(6.dp),
+            )
+            .padding(horizontal = 6.dp, vertical = 2.dp),
+    )
 }
 
 @Composable
