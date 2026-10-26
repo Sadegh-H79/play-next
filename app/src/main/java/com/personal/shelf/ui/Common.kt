@@ -29,15 +29,21 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
@@ -46,6 +52,7 @@ import coil.compose.AsyncImage
 import com.personal.shelf.AppContainer
 import com.personal.shelf.appContainer
 import com.personal.shelf.model.MediaSummary
+import kotlin.math.roundToInt
 
 /** Creates a ViewModel scoped to the current screen, with access to the app container. */
 @Composable
@@ -92,7 +99,8 @@ fun PosterCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     onLongClick: (() -> Unit)? = null,
-    subtitleMaxLines: Int = 1,
+    /** Your own 1–5 star rating, drawn in gold after the subtitle. */
+    stars: Int? = null,
 ) {
     Column(modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick)) {
         Poster(posterUrl, title, Modifier.fillMaxWidth())
@@ -103,17 +111,50 @@ fun PosterCard(
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
-        if (!subtitle.isNullOrBlank()) {
+        if (!subtitle.isNullOrBlank() || stars != null) {
             Text(
-                text = subtitle,
+                text = buildAnnotatedString {
+                    append(subtitle.orEmpty())
+                    if (stars != null) {
+                        if (!subtitle.isNullOrBlank()) append(" · ")
+                        withStyle(SpanStyle(color = StarGold)) { append("★".repeat(stars)) }
+                    }
+                },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = subtitleMaxLines,
+                maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
         }
     }
 }
+
+/** The star next to ratings. */
+val StarGold = Color(0xFFFFC107)
+
+/** A 0–10 rating's colour: green from 7, yellow from 4.5, red below. */
+fun ratingColor(rating: Double): Color = when {
+    rating >= 7.0 -> Color(0xFF4CAF50)
+    rating >= 4.5 -> Color(0xFFFFC107)
+    else -> Color(0xFFE53935)
+}
+
+/**
+ * Width of a poster in a horizontal row, chosen so a whole number of posters (at least 3) fills the
+ * screen exactly instead of the last one being cut off at the right edge.
+ */
+@Composable
+fun rowPosterWidth(): Dp {
+    val screen = LocalConfiguration.current.screenWidthDp
+    return remember(screen) {
+        val available = screen - 2 * ROW_PADDING
+        val count = ((available + ROW_GAP) / (118f + ROW_GAP)).roundToInt().coerceAtLeast(3)
+        ((available - ROW_GAP * (count - 1)) / count).dp
+    }
+}
+
+private const val ROW_PADDING = 16f
+private const val ROW_GAP = 12f
 
 @Composable
 fun SectionTitle(text: String, modifier: Modifier = Modifier, horizontalPadding: Dp = 16.dp) {
@@ -130,24 +171,21 @@ fun MediaRow(
     items: List<MediaSummary>,
     onOpen: (MediaSummary) -> Unit,
     showType: Boolean = false,
-    /** Overrides the year/type line under each poster, e.g. "Because you liked …". */
-    subtitleFor: ((MediaSummary) -> String?)? = null,
 ) {
+    val width = rowPosterWidth()
     Column {
         SectionTitle(title)
         LazyRow(
-            contentPadding = PaddingValues(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            contentPadding = PaddingValues(horizontal = ROW_PADDING.dp),
+            horizontalArrangement = Arrangement.spacedBy(ROW_GAP.dp),
         ) {
             items(items, key = { it.key }) { item ->
                 PosterCard(
                     title = item.title,
-                    subtitle = subtitleFor?.invoke(item)
-                        ?: if (showType) listOfNotNull(item.type.label, item.year).joinToString(" · ") else item.year,
+                    subtitle = if (showType) listOfNotNull(item.type.label, item.year).joinToString(" · ") else item.year,
                     posterUrl = item.posterUrl,
                     onClick = { onOpen(item) },
-                    modifier = Modifier.width(118.dp),
-                    subtitleMaxLines = if (subtitleFor != null) 2 else 1,
+                    modifier = Modifier.width(width),
                 )
             }
         }
@@ -174,6 +212,7 @@ fun Placeholder(modifier: Modifier = Modifier, shape: Shape = RoundedCornerShape
 /** Same size as a [MediaRow], shown while that row loads. */
 @Composable
 fun PlaceholderRow(title: String?) {
+    val width = rowPosterWidth()
     Column {
         if (title != null) {
             SectionTitle(title)
@@ -181,11 +220,11 @@ fun PlaceholderRow(title: String?) {
             Placeholder(Modifier.padding(horizontal = 16.dp, vertical = 10.dp).width(140.dp).height(18.dp))
         }
         Row(
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            modifier = Modifier.padding(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(ROW_GAP.dp),
+            modifier = Modifier.padding(horizontal = ROW_PADDING.dp),
         ) {
             repeat(4) {
-                Column(Modifier.width(118.dp)) {
+                Column(Modifier.width(width)) {
                     Placeholder(Modifier.fillMaxWidth().aspectRatio(2f / 3f))
                     Spacer(Modifier.height(6.dp))
                     Placeholder(Modifier.fillMaxWidth(0.8f).height(14.dp), RoundedCornerShape(4.dp))

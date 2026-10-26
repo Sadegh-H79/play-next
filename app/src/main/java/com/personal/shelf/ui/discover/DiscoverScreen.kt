@@ -38,7 +38,6 @@ import com.personal.shelf.data.LibraryRepository
 import com.personal.shelf.data.MediaRepository
 import com.personal.shelf.data.MissingKeyException
 import com.personal.shelf.data.Recommender
-import com.personal.shelf.data.reason
 import com.personal.shelf.model.MediaSummary
 import com.personal.shelf.model.MediaType
 import com.personal.shelf.ui.MediaRow
@@ -226,12 +225,11 @@ fun DiscoverScreen(onOpen: (MediaType, String) -> Unit) {
                 val picks = state.forYouItems
                 when {
                     picks.isNotEmpty() -> item(key = "for-you") {
-                        val reasons = picks.associate { it.summary.key to it.reason() }
                         MediaRow(
                             "For you",
                             picks.map { it.summary },
                             onOpen = { onOpen(it.type, it.sourceId) },
-                            subtitleFor = { reasons[it.key] },
+                            showType = state.tab == null,
                         )
                         Spacer(Modifier.height(12.dp))
                     }

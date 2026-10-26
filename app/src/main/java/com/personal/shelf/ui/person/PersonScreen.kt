@@ -45,6 +45,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.personal.shelf.data.MediaRepository
 import com.personal.shelf.model.Loadable
+import com.personal.shelf.model.MediaSummary
 import com.personal.shelf.model.MediaType
 import com.personal.shelf.model.PersonDetail
 import com.personal.shelf.model.PersonSource
@@ -70,10 +71,10 @@ class PersonViewModel(
         viewModelScope.launch {
             // Show the copy from the last visit straight away, then refresh it.
             if (_state.value !is Loadable.Loaded) {
-                _state.value = media.cachedPerson(source, id)?.let { Loadable.Loaded(it) } ?: Loadable.Loading
+                _state.value = media.cachedPerson(source, id)?.let { Loadable.Loaded(it.newestFirst()) } ?: Loadable.Loading
             }
             runCatching { media.person(source, id) }
-                .onSuccess { _state.value = Loadable.Loaded(it) }
+                .onSuccess { _state.value = Loadable.Loaded(it.newestFirst()) }
                 .onFailure { e ->
                     if (_state.value !is Loadable.Loaded) _state.value = Loadable.Failed(e.message ?: "Couldn't load.")
                 }
@@ -176,3 +177,8 @@ fun PersonScreen(
         }
     }
 }
+
+/** Works by release date, newest (and upcoming) first; titles without a date go last. */
+private fun PersonDetail.newestFirst(): PersonDetail =
+    copy(works = works.sortedWith(compareBy<MediaSummary> { it.releaseDate == null && it.year == null }
+        .thenByDescending { it.releaseDate ?: it.year }))

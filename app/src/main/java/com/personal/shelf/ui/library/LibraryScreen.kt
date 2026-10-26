@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
@@ -49,6 +50,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -289,8 +291,8 @@ private fun LibraryCard(
                 // A series you're watching shows where you are instead of its year.
                 EpisodeProgress.of(item.watchedSeason, item.watchedEpisode)
                     ?.takeIf { item.statusValue == Status.IN_PROGRESS }?.label ?: item.year,
-                item.rating?.let { "★".repeat(it) },
             ).joinToString(" · "),
+            stars = item.rating,
             posterUrl = item.posterUrl,
             onClick = onOpen,
             onLongClick = { menu = true },
@@ -320,11 +322,12 @@ private fun UpNextRow(items: List<UpcomingItem>, onOpen: (MediaType, String) -> 
                 Surface(
                     shape = RoundedCornerShape(14.dp),
                     color = MaterialTheme.colorScheme.surfaceVariant,
+                    // A fixed size, so long titles don't make some cards taller than others.
                     modifier = Modifier
-                        .width(250.dp)
+                        .size(width = 250.dp, height = 92.dp)
                         .clickable { onOpen(up.item.mediaType, up.item.sourceId) },
                 ) {
-                    Row(Modifier.padding(10.dp)) {
+                    Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
                         Poster(up.item.posterUrl, up.item.title, Modifier.width(48.dp))
                         Spacer(Modifier.width(12.dp))
                         Column {
@@ -337,7 +340,7 @@ private fun UpNextRow(items: List<UpcomingItem>, onOpen: (MediaType, String) -> 
                             Text(
                                 text = up.item.title,
                                 style = MaterialTheme.typography.titleSmall,
-                                maxLines = 2,
+                                maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
                             Text(

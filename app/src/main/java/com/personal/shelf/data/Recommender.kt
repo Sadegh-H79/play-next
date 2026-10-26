@@ -121,10 +121,3 @@ class Recommender(
     }
 }
 
-/** "Because you liked Dune", "… Dune and Arrival", "… Dune and 3 more". */
-fun ForYouItem.reason(): String = when (because.size) {
-    0 -> "Recommended"
-    1 -> "Because you liked ${because[0]}"
-    2 -> "Because you liked ${because[0]} and ${because[1]}"
-    else -> "Because you liked ${because[0]} and ${because.size - 1} more"
-}

@@ -102,6 +102,8 @@ import com.personal.shelf.ui.Placeholder
 import com.personal.shelf.ui.PlaceholderRow
 import com.personal.shelf.ui.Poster
 import com.personal.shelf.ui.SectionTitle
+import com.personal.shelf.ui.StarGold
+import com.personal.shelf.ui.ratingColor
 import com.personal.shelf.ui.appViewModel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -352,13 +354,23 @@ private fun DetailContent(
                         )
                         detail?.rating?.let { rating ->
                             Spacer(Modifier.height(4.dp))
-                            Text(
-                                text = "★ %.1f".format(rating) +
-                                    (detail.ratingCount?.takeIf { it > 0 }
-                                        ?.let { " · ${NumberFormat.getIntegerInstance().format(it)} ratings" } ?: ""),
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.secondary,
-                            )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Filled.Star, contentDescription = null, tint = StarGold, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = "%.1f".format(rating),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = ratingColor(rating),
+                                )
+                                detail.ratingCount?.takeIf { it > 0 }?.let { count ->
+                                    Text(
+                                        text = " · ${NumberFormat.getIntegerInstance().format(count)} ratings",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -389,7 +401,8 @@ private fun DetailContent(
                             Icon(Icons.Outlined.Delete, contentDescription = "Remove from library")
                         }
                     }
-                    if (saved.statusValue == Status.DONE) {
+                    // You can rate something you're partway through as well as something finished.
+                    if (saved.statusValue != Status.WANT) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.padding(top = 8.dp),
@@ -401,7 +414,7 @@ private fun DetailContent(
                                 Icon(
                                     imageVector = if (filled) Icons.Filled.Star else Icons.Outlined.StarBorder,
                                     contentDescription = "$star stars",
-                                    tint = if (filled) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    tint = if (filled) StarGold else MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier
                                         .size(32.dp)
                                         .clip(CircleShape)

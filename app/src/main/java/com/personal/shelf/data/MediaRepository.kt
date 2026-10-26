@@ -306,7 +306,7 @@ class MediaRepository(
                 .sortedByDescending { it.popularity ?: 0.0 }
                 .mapNotNull { it.toSummary() }
                 .distinctBy { it.key }
-                .take(80),
+                .take(150),
         )
     }
 
