@@ -26,7 +26,7 @@ class LibraryRepository(
     fun observeCollection(id: Long): Flow<CollectionEntity?> = dao.observeCollection(id)
     fun observeCollectionItems(id: Long): Flow<List<SavedItem>> = dao.observeCollectionItems(id)
 
-    suspend fun allOnce(): List<SavedItem> = dao.getAll()
+    suspend fun allOnce(): List<SavedItem> = dao.getShown()
 
     suspend fun save(summary: MediaSummary, status: Status, release: ReleaseInfo? = null) {
         val existing = dao.get(summary.key)
@@ -49,9 +49,20 @@ class LibraryRepository(
                 notifiedFor = existing?.notifiedFor,
                 watchedSeason = existing?.watchedSeason,
                 watchedEpisode = existing?.watchedEpisode,
+                priority = existing?.priority,
+                followNewEpisodes = existing?.followNewEpisodes ?: false,
             )
         )
         refreshWidget()
+    }
+
+    suspend fun setPriority(id: String, priority: Int?) {
+        dao.get(id)?.let { dao.upsert(it.copy(priority = priority?.takeIf { p -> p != 0 })) }
+    }
+
+    /** Whether a finished series should come back to Watching when new episodes are announced. */
+    suspend fun setFollowNewEpisodes(id: String, follow: Boolean) {
+        dao.get(id)?.let { dao.upsert(it.copy(followNewEpisodes = follow)) }
     }
 
     /** Series progress: the last episode watched, or null to clear it. */
@@ -104,6 +115,8 @@ class LibraryRepository(
         dao.insertCollection(CollectionEntity(name = name.trim(), createdAt = System.currentTimeMillis()))
 
     suspend fun renameCollection(id: Long, name: String) = dao.renameCollection(id, name.trim())
+
+    suspend fun setCollectionCover(id: Long, itemId: String?) = dao.setCollectionCover(id, itemId)
 
     suspend fun deleteCollection(id: Long) {
         dao.clearCollection(id)

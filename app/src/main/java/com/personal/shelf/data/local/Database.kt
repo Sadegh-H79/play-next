@@ -1,5 +1,6 @@
 package com.personal.shelf.data.local
 
+import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Entity
@@ -18,7 +19,7 @@ import kotlinx.coroutines.flow.Flow
 
 @Entity(tableName = "items")
 data class SavedItem(
-    /** "MOVIE:603", "GAME:1942", "BOOK:OL45804W" */
+    /** "MOVIE:603", "SERIES:1399", "GAME:1942" */
     @PrimaryKey val id: String,
     val type: String,
     val sourceId: String,
@@ -38,6 +39,10 @@ data class SavedItem(
     /** Series progress: the last episode watched (season and episode number). Added in version 2. */
     val watchedSeason: Int? = null,
     val watchedEpisode: Int? = null,
+    /** To watch/play priority (see [Priority]); null is Normal. Added in version 3. */
+    val priority: Int? = null,
+    /** A finished series you asked to hear about when new episodes are announced. Added in version 3. */
+    @ColumnInfo(defaultValue = "0") val followNewEpisodes: Boolean = false,
 )
 
 // Kept outside the entity so Room never mistakes them for columns.
@@ -54,6 +59,8 @@ data class CollectionEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val name: String,
     val createdAt: Long,
+    /** The item whose poster is the collection's cover; null means its first item. Added in version 3. */
+    val coverItemId: String? = null,
 )
 
 @Entity(tableName = "collection_items", primaryKeys = ["collectionId", "itemId"])
@@ -66,13 +73,25 @@ data class CollectionWithCount(
     val id: Long,
     val name: String,
     val count: Int,
+    /** The chosen cover's poster, or the first item's. */
+    val coverUrl: String?,
 )
+
+/**
+ * Books were dropped from the app. Rows saved before that stay in the database (and in backups) but
+ * every screen reads through these filters, so they never show up.
+ */
+private const val SHOWN = "type != 'BOOK'"
 
 @Dao
 interface LibraryDao {
-    @Query("SELECT * FROM items ORDER BY updatedAt DESC")
+    @Query("SELECT * FROM items WHERE $SHOWN ORDER BY updatedAt DESC")
     fun observeAll(): Flow<List<SavedItem>>
 
+    @Query("SELECT * FROM items WHERE $SHOWN ORDER BY updatedAt DESC")
+    suspend fun getShown(): List<SavedItem>
+
+    /** Every row, books included: only for backups. */
     @Query("SELECT * FROM items ORDER BY updatedAt DESC")
     suspend fun getAll(): List<SavedItem>
 
@@ -90,9 +109,18 @@ interface LibraryDao {
 
     // ---- Collections ----
 
+    // Collection items keep the order they were added in (SQLite's rowid), so "first item" is stable.
     @Query(
-        "SELECT c.id AS id, c.name AS name, COUNT(ci.itemId) AS count FROM collections c " +
-            "LEFT JOIN collection_items ci ON c.id = ci.collectionId GROUP BY c.id ORDER BY c.createdAt"
+        "SELECT c.id AS id, c.name AS name, " +
+            "(SELECT COUNT(*) FROM collection_items ci JOIN items i ON i.id = ci.itemId " +
+            "WHERE ci.collectionId = c.id AND i.$SHOWN) AS count, " +
+            "COALESCE(" +
+            "(SELECT i.posterUrl FROM collection_items ci JOIN items i ON i.id = ci.itemId " +
+            "WHERE ci.collectionId = c.id AND ci.itemId = c.coverItemId), " +
+            "(SELECT i.posterUrl FROM collection_items ci JOIN items i ON i.id = ci.itemId " +
+            "WHERE ci.collectionId = c.id AND i.$SHOWN AND i.posterUrl IS NOT NULL ORDER BY ci.rowid LIMIT 1)" +
+            ") AS coverUrl " +
+            "FROM collections c ORDER BY c.createdAt"
     )
     fun observeCollections(): Flow<List<CollectionWithCount>>
 
@@ -111,6 +139,9 @@ interface LibraryDao {
     @Query("UPDATE collections SET name = :name WHERE id = :id")
     suspend fun renameCollection(id: Long, name: String)
 
+    @Query("UPDATE collections SET coverItemId = :itemId WHERE id = :id")
+    suspend fun setCollectionCover(id: Long, itemId: String?)
+
     @Query("DELETE FROM collections WHERE id = :id")
     suspend fun deleteCollection(id: Long)
 
@@ -119,7 +150,7 @@ interface LibraryDao {
 
     @Query(
         "SELECT items.* FROM items INNER JOIN collection_items ON items.id = collection_items.itemId " +
-            "WHERE collection_items.collectionId = :id ORDER BY items.updatedAt DESC"
+            "WHERE collection_items.collectionId = :id AND items.$SHOWN ORDER BY collection_items.rowid"
     )
     fun observeCollectionItems(id: Long): Flow<List<SavedItem>>
 
@@ -138,7 +169,7 @@ interface LibraryDao {
 
 @Database(
     entities = [SavedItem::class, CollectionEntity::class, CollectionItem::class],
-    version = 2,
+    version = 3,
     exportSchema = true,
 )
 abstract class ShelfDatabase : RoomDatabase() {
@@ -153,5 +184,17 @@ val MIGRATION_1_2 = object : Migration(1, 2) {
     override fun migrate(db: SupportSQLiteDatabase) {
         db.execSQL("ALTER TABLE `items` ADD COLUMN `watchedSeason` INTEGER")
         db.execSQL("ALTER TABLE `items` ADD COLUMN `watchedEpisode` INTEGER")
+    }
+}
+
+/**
+ * Version 2 → 3: to watch/play priority, "tell me about new episodes" for finished series, and a
+ * chosen collection cover. Only adds columns; existing rows get null / false and keep everything else.
+ */
+val MIGRATION_2_3 = object : Migration(2, 3) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE `items` ADD COLUMN `priority` INTEGER")
+        db.execSQL("ALTER TABLE `items` ADD COLUMN `followNewEpisodes` INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("ALTER TABLE `collections` ADD COLUMN `coverItemId` TEXT")
     }
 }

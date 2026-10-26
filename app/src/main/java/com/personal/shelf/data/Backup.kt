@@ -44,6 +44,8 @@ data class BackupItem(
     // Added later; optional, so older backup files still import (and older app versions ignore them).
     val watchedSeason: Int? = null,
     val watchedEpisode: Int? = null,
+    val priority: Int? = null,
+    val followNewEpisodes: Boolean = false,
 )
 
 /** Collections are matched by name on import, since their database ids differ between installs. */
@@ -52,6 +54,7 @@ data class BackupCollection(
     val name: String,
     val createdAt: Long = 0,
     val itemIds: List<String> = emptyList(),
+    val coverItemId: String? = null,
 )
 
 data class ImportResult(val itemsAdded: Int, val itemsUpdated: Int, val collectionsAdded: Int)
@@ -80,7 +83,7 @@ class BackupRepository(
             exportedAt = System.currentTimeMillis(),
             items = items.map { it.toBackup() },
             collections = dao.getCollections().map {
-                BackupCollection(it.name, it.createdAt, members[it.id].orEmpty())
+                BackupCollection(it.name, it.createdAt, members[it.id].orEmpty(), it.coverItemId)
             },
         )
         val stream = context.contentResolver.openOutputStream(uri, "wt")
@@ -106,12 +109,18 @@ class BackupRepository(
                     incoming.updatedAt > existing.updatedAt -> { dao.upsert(incoming.toSaved()); updated++ }
                 }
             }
-            val byName = dao.getCollections().associateBy({ it.name }, { it.id }).toMutableMap()
+            val current = dao.getCollections()
+            val byName = current.associateBy({ it.name }, { it.id }).toMutableMap()
+            val withCover = current.filter { it.coverItemId != null }.map { it.id }.toSet()
             backup.collections.filter { it.name.isNotBlank() }.forEach { collection ->
                 val id = byName.getOrPut(collection.name) {
                     collectionsAdded++
-                    dao.insertCollection(CollectionEntity(name = collection.name, createdAt = collection.createdAt))
+                    dao.insertCollection(
+                        CollectionEntity(name = collection.name, createdAt = collection.createdAt, coverItemId = collection.coverItemId)
+                    )
                 }
+                // A cover chosen on this phone wins over the one in the file.
+                if (collection.coverItemId != null && id !in withCover) dao.setCollectionCover(id, collection.coverItemId)
                 collection.itemIds
                     .filter { dao.get(it) != null }
                     .forEach { dao.addToCollection(CollectionItem(id, it)) }
@@ -147,11 +156,11 @@ class BackupRepository(
 private fun SavedItem.toBackup() = BackupItem(
     id, type, sourceId, title, year, posterUrl, releaseDate, status, rating,
     addedAt, updatedAt, nextEpisodeDate, nextEpisodeLabel, notifiedFor,
-    watchedSeason, watchedEpisode,
+    watchedSeason, watchedEpisode, priority, followNewEpisodes,
 )
 
 private fun BackupItem.toSaved() = SavedItem(
     id, type, sourceId, title, year, posterUrl, releaseDate, status, rating,
     addedAt, updatedAt, nextEpisodeDate, nextEpisodeLabel, notifiedFor,
-    watchedSeason, watchedEpisode,
+    watchedSeason, watchedEpisode, priority, followNewEpisodes,
 )
