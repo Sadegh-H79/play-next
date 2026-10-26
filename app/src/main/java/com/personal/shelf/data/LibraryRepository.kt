@@ -12,14 +12,23 @@ import com.personal.shelf.model.ReleaseInfo
 import com.personal.shelf.model.Status
 import com.personal.shelf.widget.NextUpWidget
 import com.personal.shelf.widget.UpNextWidget
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.shareIn
 
 /** Everything the user has saved: items, statuses, ratings and collections (stored on-device). */
 class LibraryRepository(
     private val dao: LibraryDao,
     private val context: Context,
+    scope: CoroutineScope,
 ) {
+    /**
+     * The whole library, shared: several screens (Library, Discover, search, details) watch it at
+     * once, and sharing means one database query per change instead of one per screen.
+     */
     val items: Flow<List<SavedItem>> = dao.observeAll()
+        .shareIn(scope, SharingStarted.WhileSubscribed(5_000), replay = 1)
     val collections: Flow<List<CollectionWithCount>> = dao.observeCollections()
 
     fun observe(id: String): Flow<SavedItem?> = dao.observe(id)

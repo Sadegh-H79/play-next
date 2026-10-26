@@ -17,6 +17,9 @@ import com.personal.shelf.data.remote.TmdbApi
 import com.personal.shelf.data.remote.TmdbAuthInterceptor
 import com.personal.shelf.data.remote.TokenStore
 import com.personal.shelf.data.remote.TwitchAuthApi
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.serialization.json.Json
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -79,7 +82,10 @@ class AppContainer(context: Context) {
 
     val cache = DiskCache(File(appContext.cacheDir, "api"), json)
 
-    val library = LibraryRepository(database.libraryDao(), appContext)
+    /** Lives as long as the app; for work shared between screens. */
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    val library = LibraryRepository(database.libraryDao(), appContext, appScope)
     val media = MediaRepository(tmdb, igdb, cache)
     val backup = BackupRepository(database, library, appContext)
     val recommender = Recommender(library, media, cache)

@@ -271,7 +271,6 @@ fun DetailScreen(
     val detail by vm.detail.collectAsStateWithLifecycle()
     val extras by vm.extras.collectAsStateWithLifecycle()
     val saved by vm.saved.collectAsStateWithLifecycle()
-    val collections by vm.collections.collectAsStateWithLifecycle()
     val membership by vm.membership.collectAsStateWithLifecycle()
     var showCollections by remember { mutableStateOf(false) }
     var askFollow by remember { mutableStateOf(false) }
@@ -329,7 +328,8 @@ fun DetailScreen(
 
     if (showCollections) {
         CollectionPicker(
-            collections = collections,
+            // Only watched while the picker is open, so the page doesn't re-run that query on every change.
+            collections = vm.collections.collectAsStateWithLifecycle().value,
             selected = membership,
             onToggle = vm::toggleCollection,
             onCreate = vm::createCollection,

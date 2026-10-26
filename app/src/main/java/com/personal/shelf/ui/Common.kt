@@ -200,7 +200,7 @@ fun MediaRow(
 /** A gently pulsing grey block that stands in for content that is still loading. */
 @Composable
 fun Placeholder(modifier: Modifier = Modifier, shape: Shape = RoundedCornerShape(10.dp)) {
-    val alpha by rememberInfiniteTransition(label = "placeholder").animateFloat(
+    val alpha = rememberInfiniteTransition(label = "placeholder").animateFloat(
         initialValue = 0.45f,
         targetValue = 0.9f,
         animationSpec = infiniteRepeatable(tween(800), RepeatMode.Reverse),
@@ -208,7 +208,8 @@ fun Placeholder(modifier: Modifier = Modifier, shape: Shape = RoundedCornerShape
     )
     Box(
         modifier
-            .graphicsLayer { this.alpha = alpha }
+            // Read only while drawing, so the pulse redraws the block without recomposing it.
+            .graphicsLayer { this.alpha = alpha.value }
             .clip(shape)
             .background(MaterialTheme.colorScheme.surfaceVariant)
     )

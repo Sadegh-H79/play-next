@@ -169,6 +169,7 @@ class DiscoverViewModel(
     }
 
     val state = combine(rowsState, forYouUi) { s, f -> s.copy(forYou = f) }
+        .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DiscoverUiState(rows = rowsFor(null)))
 
     // ---- Search ----
@@ -196,7 +197,7 @@ class DiscoverViewModel(
 
     val search = combine(_query, remote, suggestions, library.items) { q, (loading, result), s, saved ->
         SearchUiState(q, loading, s, result, saved.mapTo(HashSet()) { it.id })
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SearchUiState())
+    }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SearchUiState())
 
     fun setQuery(value: String) { _query.value = value }
 

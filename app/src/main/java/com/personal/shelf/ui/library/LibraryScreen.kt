@@ -81,11 +81,13 @@ import com.personal.shelf.ui.PosterCard
 import com.personal.shelf.ui.SectionTitle
 import com.personal.shelf.ui.appViewModel
 import com.personal.shelf.ui.scrollToTop
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -98,6 +100,8 @@ data class LibraryState(
     val counts: Map<MediaType?, Int> = emptyMap(),
     val upNext: List<UpcomingItem> = emptyList(),
     val isEmpty: Boolean = true,
+    /** False until the database has answered, so an empty library message never flashes at start. */
+    val loaded: Boolean = false,
 )
 
 class LibraryViewModel(
@@ -119,8 +123,10 @@ class LibraryViewModel(
             counts = inStatus.groupingBy<SavedItem, MediaType?> { it.mediaType }.eachCount() + (null to inStatus.size),
             upNext = upcomingFrom(all),
             isEmpty = all.isEmpty(),
+            loaded = true,
         )
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), LibraryState())
+    }.flowOn(Dispatchers.Default) // Sorting and date maths stay off the UI thread.
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), LibraryState())
 
     fun setType(value: MediaType?) { type.value = value }
     fun setStatus(value: Status) { status.value = value }
@@ -222,6 +228,7 @@ fun LibraryScreen(
         snackbarHost = { SnackbarHost(snackbar) },
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
     ) { padding ->
+        if (!state.loaded) return@Scaffold
         if (state.isEmpty) {
             MessageBox(
                 message = "Your library is empty.\nSearch for a movie, series or game and save it to start tracking.",
