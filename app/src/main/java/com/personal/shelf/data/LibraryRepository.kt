@@ -10,6 +10,7 @@ import com.personal.shelf.data.local.SavedItem
 import com.personal.shelf.model.MediaSummary
 import com.personal.shelf.model.ReleaseInfo
 import com.personal.shelf.model.Status
+import com.personal.shelf.widget.NextUpWidget
 import com.personal.shelf.widget.UpNextWidget
 import kotlinx.coroutines.flow.Flow
 
@@ -142,5 +143,6 @@ class LibraryRepository(
 
     suspend fun refreshWidget() {
         runCatching { UpNextWidget().updateAll(context) }
+        runCatching { NextUpWidget().updateAll(context) }
     }
 }
