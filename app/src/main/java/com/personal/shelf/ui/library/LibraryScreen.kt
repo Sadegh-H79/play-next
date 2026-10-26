@@ -207,7 +207,7 @@ fun LibraryScreen(
     ) { padding ->
         if (state.isEmpty) {
             MessageBox(
-                message = "Your library is empty.\nSearch for a movie, series, game or book and save it to start tracking.",
+                message = "Your library is empty.\nSearch for a movie, series or game and save it to start tracking.",
                 actionLabel = "Search",
                 onAction = onSearch,
                 modifier = Modifier.padding(padding),

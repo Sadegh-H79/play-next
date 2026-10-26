@@ -128,7 +128,7 @@ class LibraryRepository(
 
     /**
      * Adds several titles to a collection at once. Titles not in the library yet are saved as
-     * "To watch/play/read" first, since a collection only holds library items.
+     * "To watch/play" first, since a collection only holds library items.
      */
     suspend fun addAllToCollection(collectionId: Long, summaries: Collection<MediaSummary>) {
         summaries.forEach { summary ->

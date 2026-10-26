@@ -204,7 +204,7 @@ fun AddToCollectionScreen(collectionId: Long, onBack: () -> Unit) {
                 if (state.fromLibrary.isEmpty() && state.online.isEmpty() && !state.searching) {
                     item(key = "empty") {
                         Text(
-                            text = if (query.isBlank()) "Search for movies, series, games or books to add." else "No results.",
+                            text = if (query.isBlank()) "Search for movies, series or games to add." else "No results.",
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(24.dp),
                         )

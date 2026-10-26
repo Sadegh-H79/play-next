@@ -3,16 +3,11 @@ package com.personal.shelf.data
 import com.personal.shelf.data.remote.IgdbClient
 import com.personal.shelf.data.remote.IgdbGame
 import com.personal.shelf.data.remote.IgdbInvolvedCompany
-import com.personal.shelf.data.remote.OlDoc
-import com.personal.shelf.data.remote.OpenLibraryApi
 import com.personal.shelf.data.remote.TmdbApi
 import com.personal.shelf.data.remote.TmdbDetail
 import com.personal.shelf.data.remote.TmdbItem
 import com.personal.shelf.data.remote.igdbImage
 import com.personal.shelf.data.remote.igdbLogo
-import com.personal.shelf.data.remote.olAuthorPhoto
-import com.personal.shelf.data.remote.olCover
-import com.personal.shelf.data.remote.olText
 import com.personal.shelf.data.remote.tmdbImage
 import com.personal.shelf.model.FactLinks
 import com.personal.shelf.model.MediaDetail
@@ -59,11 +54,10 @@ class DiscoverRow(
     internal val load: suspend () -> List<MediaSummary>,
 )
 
-/** Talks to TMDB, IGDB and Open Library and maps everything to one shared model. */
+/** Talks to TMDB and IGDB and maps everything to one shared model. */
 class MediaRepository(
     private val tmdb: TmdbApi?,
     private val igdb: IgdbClient?,
-    private val openLibrary: OpenLibraryApi,
     private val cache: DiskCache,
 ) {
     private fun requireTmdb() = tmdb ?: throw MissingKeyException("Movies & series (TMDB)", "TMDB_API_KEY")
@@ -98,7 +92,6 @@ class MediaRepository(
                 requireIgdb().games("search \"$q\"; ${IgdbClient.SUMMARY_FIELDS} where version_parent = null; limit 20;")
                     .map { it.toSummary() }
             },
-            "Books" to { openLibrary.search(query, OpenLibraryApi.SEARCH_FIELDS, 20).docs.map { it.toSummary() } },
         )
         val done = mutableMapOf<String, Result<List<MediaSummary>>>()
         val lock = Mutex()
@@ -107,7 +100,7 @@ class MediaRepository(
                 val result = runCatching { load().remember() }
                 lock.withLock {
                     done[name] = result
-                    // Keep the source order stable (movies, games, books) whatever order they finish in.
+                    // Keep the source order stable (movies & series, then games) whatever order they finish in.
                     val finished = sources.mapNotNull { (n, _) -> done[n]?.let { n to it } }
                     send(
                         SearchResult(
@@ -142,7 +135,6 @@ class MediaRepository(
             MediaType.MOVIE -> movieDetail(id)
             MediaType.SERIES -> seriesDetail(id)
             MediaType.GAME -> gameDetail(id)
-            MediaType.BOOK -> bookDetail(id)
         }
         cache.write(detailKey(type, id), MediaDetail.serializer(), d)
         return d
@@ -153,7 +145,6 @@ class MediaRepository(
             MediaType.MOVIE -> tmdbExtras(MediaType.MOVIE, requireTmdb().movie(id, "credits,recommendations"))
             MediaType.SERIES -> tmdbExtras(MediaType.SERIES, requireTmdb().tv(id, "credits,recommendations"))
             MediaType.GAME -> gameExtras(id)
-            MediaType.BOOK -> bookExtras(id)
         }
         e.related.remember()
         cache.write(extrasKey(type, id), MediaExtras.serializer(), e)
@@ -286,69 +277,6 @@ class MediaRepository(
         )
     }
 
-    private suspend fun bookDetail(id: String): MediaDetail = coroutineScope {
-        val ratingsCall = async { runCatching { openLibrary.ratings(id).summary }.getOrNull() }
-        val work = openLibrary.work(id)
-        val ratings = ratingsCall.await()
-        val year = work.firstPublishDate?.let { Regex("\\d{4}").find(it)?.value }
-        MediaDetail(
-            summary = MediaSummary(
-                type = MediaType.BOOK,
-                sourceId = id,
-                title = work.title.orEmpty(),
-                year = year,
-                posterUrl = olCover(work.covers.firstOrNull { it > 0 }),
-                releaseDate = null,
-            ),
-            overview = work.description.olText(),
-            backdropUrl = null,
-            rating = ratings?.average?.times(2),
-            ratingCount = ratings?.count,
-            genres = work.subjects.take(5),
-            facts = listOfNotNull(work.firstPublishDate?.let { "First published" to it }),
-            trailerUrl = null,
-            webUrl = "https://openlibrary.org/works/$id",
-            webLabel = "Open Library",
-            nextEpisodeDate = null,
-            nextEpisodeLabel = null,
-        )
-    }
-
-    private suspend fun bookExtras(id: String): MediaExtras = coroutineScope {
-        // The work record is small; it's needed again here because it names the authors.
-        val work = openLibrary.work(id)
-        val authorIds = work.authors.mapNotNull { it.author?.key?.substringAfterLast('/') }.distinct().take(3)
-        val authorsCall = authorIds.map { aid -> async { runCatching { aid to openLibrary.author(aid) }.getOrNull() } }
-        val moreCall = authorIds.firstOrNull()?.let { aid ->
-            async { runCatching { openLibrary.authorWorks(aid, 30).entries }.getOrDefault(emptyList()) }
-        }
-        val authors = authorsCall.awaitAll().filterNotNull()
-        val firstAuthor = authors.firstOrNull()?.second?.name
-        MediaExtras(
-            people = authors.map { (aid, a) ->
-                PersonRef(aid, a.name.orEmpty(), "Author", olAuthorPhoto(a.photos.firstOrNull()), PersonSource.OPENLIBRARY)
-            },
-            peopleTitle = "Author",
-            related = moreCall?.await().orEmpty()
-                .map { w ->
-                    MediaSummary(
-                        type = MediaType.BOOK,
-                        sourceId = w.key.substringAfterLast('/'),
-                        title = w.title.orEmpty(),
-                        year = w.firstPublishDate?.let { Regex("\\d{4}").find(it)?.value },
-                        posterUrl = olCover(w.covers.firstOrNull { it > 0 }, "M"),
-                        releaseDate = null,
-                    )
-                }
-                .filter { it.sourceId != id && it.title.isNotBlank() }
-                .distinctBy { it.title.lowercase() },
-            relatedTitle = firstAuthor?.let { "More by $it" } ?: "More by this author",
-            extraFacts = listOfNotNull(
-                authors.takeIf { it.isNotEmpty() }?.let { "By" to it.mapNotNull { a -> a.second.name }.joinToString() },
-            ),
-        )
-    }
-
     // ---------------- People ----------------
 
     private fun personKey(source: PersonSource, id: String) = "person/${source.name}/$id"
@@ -359,7 +287,6 @@ class MediaRepository(
     suspend fun person(source: PersonSource, id: String): PersonDetail {
         val p = when (source) {
             PersonSource.TMDB -> tmdbPerson(id)
-            PersonSource.OPENLIBRARY -> olAuthor(id)
             PersonSource.IGDB_COMPANY -> igdbCompany(id)
         }
         p.works.remember()
@@ -400,27 +327,6 @@ class MediaRepository(
             bio = c.description?.takeIf { it.isNotBlank() },
             worksTitle = "Games",
             works = gamesCall.await().map { it.toSummary() }.distinctBy { it.key },
-        )
-    }
-
-    private suspend fun olAuthor(id: String): PersonDetail = coroutineScope {
-        val worksCall = async { openLibrary.authorWorks(id, 60).entries }
-        val a = openLibrary.author(id)
-        PersonDetail(
-            name = a.name.orEmpty(),
-            photoUrl = olAuthorPhoto(a.photos.firstOrNull()),
-            bio = a.bio.olText(),
-            worksTitle = "Books",
-            works = worksCall.await()
-                .filter { !it.title.isNullOrBlank() }
-                .map { w ->
-                    MediaSummary(
-                        MediaType.BOOK, w.key.substringAfterLast('/'), w.title.orEmpty(),
-                        w.firstPublishDate?.let { Regex("\\d{4}").find(it)?.value },
-                        olCover(w.covers.firstOrNull { it > 0 }, "M"), null,
-                    )
-                }
-                .distinctBy { it.title.lowercase() },
         )
     }
 
@@ -473,9 +379,6 @@ class MediaRepository(
                     "${IgdbClient.SUMMARY_FIELDS} where total_rating_count > 300 & version_parent = null; sort total_rating desc; limit 30;"
                 ).map { it.toSummary() }
             },
-            DiscoverRow("trending-books", "Trending books", setOf(MediaType.BOOK)) {
-                openLibrary.trending("weekly", 20).works.map { it.toSummary() }
-            },
         )
     }
 
@@ -522,7 +425,6 @@ class MediaRepository(
         }
         MediaType.GAME -> requireIgdb().games("fields first_release_date; where id = $id;").firstOrNull()
             ?.let { ReleaseInfo(it.firstReleaseDate?.let(::epochToIso), null, null) }
-        MediaType.BOOK -> null
     }
 }
 
@@ -560,15 +462,6 @@ private fun IgdbGame.toSummary(): MediaSummary {
     val date = firstReleaseDate?.let(::epochToIso)
     return MediaSummary(MediaType.GAME, id.toString(), name.orEmpty(), date?.take(4), igdbImage(cover?.imageId), date)
 }
-
-private fun OlDoc.toSummary() = MediaSummary(
-    type = MediaType.BOOK,
-    sourceId = key.substringAfterLast('/'),
-    title = title.orEmpty(),
-    year = listOfNotNull(firstPublishYear?.toString(), authorName.firstOrNull()).joinToString(" · ").ifBlank { null },
-    posterUrl = olCover(coverId, "M"),
-    releaseDate = null,
-)
 
 private fun epochToIso(seconds: Long): String =
     Instant.ofEpochSecond(seconds).atZone(ZoneOffset.UTC).toLocalDate().toString()

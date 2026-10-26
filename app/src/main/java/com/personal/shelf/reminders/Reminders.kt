@@ -40,7 +40,7 @@ class ReleaseCheckWorker(context: Context, params: WorkerParameters) : Coroutine
         val today = LocalDate.now().toString()
 
         library.allOnce()
-            .filter { it.statusValue != Status.DONE && it.mediaType != MediaType.BOOK }
+            .filter { it.statusValue != Status.DONE }
             .forEach { item ->
                 runCatching { container.media.releaseInfo(item.mediaType, item.sourceId) }
                     .getOrNull()

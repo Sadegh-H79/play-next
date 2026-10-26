@@ -235,7 +235,7 @@ fun DiscoverScreen(onOpen: (MediaType, String) -> Unit) {
                         )
                         Spacer(Modifier.height(12.dp))
                     }
-                    state.forYou.loading && state.forYou.seeds != 0 && state.tab != MediaType.BOOK -> item(key = "for-you") {
+                    state.forYou.loading && state.forYou.seeds != 0 -> item(key = "for-you") {
                         PlaceholderRow("For you")
                         Spacer(Modifier.height(12.dp))
                     }

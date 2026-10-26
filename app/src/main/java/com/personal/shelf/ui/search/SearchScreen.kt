@@ -133,7 +133,7 @@ fun SearchScreen(
             OutlinedTextField(
                 value = query,
                 onValueChange = vm::setQuery,
-                placeholder = { Text("Movies, series, games, books…") },
+                placeholder = { Text("Search") },
                 leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
                 trailingIcon = {
                     if (query.isNotEmpty()) {
@@ -166,7 +166,7 @@ fun SearchScreen(
         if (result == null) {
             if (!state.loading) {
                 Text(
-                    text = "Search across movies, series, games and books at once.",
+                    text = "Search across movies, series and games at once.",
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(24.dp),
                 )

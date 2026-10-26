@@ -536,7 +536,7 @@ private fun DetailContent(
 
         // People and related titles: placeholders until they arrive, nothing if they fail.
         if (extras is Loadable.Loading) {
-            if (type == MediaType.MOVIE || type == MediaType.SERIES || type == MediaType.BOOK) {
+            if (type == MediaType.MOVIE || type == MediaType.SERIES) {
                 item { PeoplePlaceholder() }
             }
             item {

@@ -165,7 +165,7 @@ fun PersonScreen(
                     items(person.works, key = { it.key }) { work ->
                         PosterCard(
                             title = work.title,
-                            subtitle = listOfNotNull(work.type.label.takeIf { work.type != MediaType.BOOK }, work.year)
+                            subtitle = listOfNotNull(work.type.label, work.year)
                                 .joinToString(" · "),
                             posterUrl = work.posterUrl,
                             onClick = { onOpen(work.type, work.sourceId) },

@@ -81,7 +81,7 @@ fun CollectionsScreen(onOpenCollection: (Long) -> Unit) {
         when {
             list == null -> Box(Modifier.padding(padding))
             list.isEmpty() -> MessageBox(
-                "Group titles any way you like: \"Comfort movies\", \"Summer reading\", \"Co-op games\"…",
+                "Group titles any way you like: \"Comfort movies\", \"Weekend binge\", \"Co-op games\"…",
                 Modifier.padding(padding),
             )
             else -> LazyColumn(

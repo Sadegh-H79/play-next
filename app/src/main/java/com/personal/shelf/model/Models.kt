@@ -10,7 +10,7 @@ enum class MediaType(val label: String, val plural: String) {
     MOVIE("Movie", "Movies"),
     SERIES("Series", "Series"),
     GAME("Game", "Games"),
-    BOOK("Book", "Books"),
+    // Books were removed. Old book rows in the database are stored as "BOOK" and filtered out in SQL.
 }
 
 enum class Status {
@@ -20,19 +20,16 @@ enum class Status {
         WANT -> when (type) {
             MediaType.MOVIE, MediaType.SERIES -> "To watch"
             MediaType.GAME -> "To play"
-            MediaType.BOOK -> "To read"
             null -> "Want"
         }
         IN_PROGRESS -> when (type) {
             MediaType.MOVIE, MediaType.SERIES -> "Watching"
             MediaType.GAME -> "Playing"
-            MediaType.BOOK -> "Reading"
             null -> "In progress"
         }
         DONE -> when (type) {
             MediaType.MOVIE, MediaType.SERIES -> "Watched"
             MediaType.GAME -> "Played"
-            MediaType.BOOK -> "Read"
             null -> "Done"
         }
     }
@@ -54,7 +51,7 @@ data class MediaSummary(
 fun keyOf(type: MediaType, sourceId: String) = "${type.name}:$sourceId"
 
 /** Where a person page comes from. Game companies (developers, publishers) use the same page. */
-enum class PersonSource { TMDB, OPENLIBRARY, IGDB_COMPANY }
+enum class PersonSource { TMDB, IGDB_COMPANY }
 
 @Serializable
 data class PersonRef(

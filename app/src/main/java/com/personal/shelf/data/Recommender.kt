@@ -44,7 +44,7 @@ class Recommender(
     /** Returns the cached picks if still current, otherwise recomputes them. Never throws. */
     suspend fun refreshIfStale(force: Boolean = false): ForYou? = runCatching {
         val all = library.allOnce()
-        val rated = all.filter { it.rating != null && it.mediaType != MediaType.BOOK }
+        val rated = all.filter { it.rating != null }
         val liked = rated.filter { it.rating!! >= 4 }
             .sortedWith(compareByDescending<SavedItem> { it.rating }.thenByDescending { it.updatedAt })
             .take(MAX_SEEDS)

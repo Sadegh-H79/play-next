@@ -12,7 +12,6 @@ import com.personal.shelf.data.local.MIGRATION_2_3
 import com.personal.shelf.data.local.ShelfDatabase
 import com.personal.shelf.data.remote.IgdbApi
 import com.personal.shelf.data.remote.IgdbClient
-import com.personal.shelf.data.remote.OpenLibraryApi
 import com.personal.shelf.data.remote.TmdbApi
 import com.personal.shelf.data.remote.TmdbAuthInterceptor
 import com.personal.shelf.data.remote.TokenStore
@@ -72,9 +71,6 @@ class AppContainer(context: Context) {
             )
         } else null
 
-    private val openLibrary: OpenLibraryApi =
-        retrofit("https://openlibrary.org/").create(OpenLibraryApi::class.java)
-
     // Every schema change gets a real migration so the library on the phone is never wiped.
     private val database = Room.databaseBuilder(appContext, ShelfDatabase::class.java, "shelf.db")
         .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
@@ -83,7 +79,7 @@ class AppContainer(context: Context) {
     val cache = DiskCache(File(appContext.cacheDir, "api"), json)
 
     val library = LibraryRepository(database.libraryDao(), appContext)
-    val media = MediaRepository(tmdb, igdb, openLibrary, cache)
+    val media = MediaRepository(tmdb, igdb, cache)
     val backup = BackupRepository(database, library, appContext)
     val recommender = Recommender(library, media, cache)
 }
