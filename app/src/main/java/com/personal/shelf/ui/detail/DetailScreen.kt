@@ -2,11 +2,13 @@ package com.personal.shelf.ui.detail
 
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -39,6 +41,8 @@ import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.BookmarkAdd
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.LibraryAdd
 import androidx.compose.material.icons.outlined.PlayArrow
@@ -51,7 +55,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -77,7 +80,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
@@ -90,6 +95,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
@@ -780,6 +786,9 @@ private fun ProgressCard(
     onFinished: () -> Unit,
 ) {
     val total = seasons.sumOf { it.episodeCount }
+    val hasBar = progress != null && total > 0
+    // The bar is tucked away until you tap "Watched up to…".
+    var showBar by rememberSaveable { mutableStateOf(false) }
     Surface(
         shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.surfaceVariant,
@@ -789,16 +798,31 @@ private fun ProgressCard(
     ) {
         Column(Modifier.padding(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        text = progress?.let { "Watched up to ${it.label}" } ?: "Which episode are you on?",
-                        style = MaterialTheme.typography.titleSmall,
-                    )
-                    if (progress != null && total > 0) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(enabled = hasBar) { showBar = !showBar },
+                ) {
+                    Column(Modifier.weight(1f, fill = false)) {
                         Text(
-                            text = "${progress.watchedCount(seasons).coerceAtMost(total)} of $total episodes",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            text = progress?.let { "Watched up to ${it.label}" } ?: "Which episode are you on?",
+                            style = MaterialTheme.typography.titleSmall,
+                        )
+                        if (progress != null && total > 0) {
+                            Text(
+                                text = "${progress.watchedCount(seasons).coerceAtMost(total)} of $total episodes",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    if (hasBar) {
+                        Icon(
+                            imageVector = if (showBar) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                            contentDescription = if (showBar) "Hide progress" else "Show progress",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 }
@@ -808,17 +832,63 @@ private fun ProgressCard(
                     IconButton(onClick = onNext) { Icon(Icons.Outlined.Add, contentDescription = "Watched next episode") }
                 }
             }
-            if (progress != null && total > 0) {
-                Spacer(Modifier.height(8.dp))
-                LinearProgressIndicator(
-                    progress = { progress.watchedCount(seasons).toFloat() / total },
-                    modifier = Modifier.fillMaxWidth(),
-                )
+            AnimatedVisibility(visible = hasBar && showBar) {
+                Column {
+                    Spacer(Modifier.height(10.dp))
+                    SeasonProgressBar(seasons, progress)
+                }
             }
             if (progress != null && progress.isLast(seasons)) {
                 TextButton(onClick = onFinished, modifier = Modifier.padding(top = 4.dp)) {
                     Text("That's the last episode. Mark as watched")
                 }
+            }
+        }
+    }
+}
+
+/**
+ * One segment per season, sized by its episode count and filled as far as you've watched in it,
+ * with the season numbers underneath when there's room.
+ */
+@Composable
+private fun SeasonProgressBar(seasons: List<SeasonInfo>, progress: EpisodeProgress?) {
+    val filled = MaterialTheme.colorScheme.primary
+    val track = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
+    val total = seasons.sumOf { it.episodeCount }.toFloat()
+    fun watchedIn(s: SeasonInfo): Int = when {
+        progress == null -> 0
+        s.number < progress.season -> s.episodeCount
+        s.number == progress.season -> progress.episode.coerceAtMost(s.episodeCount)
+        else -> 0
+    }
+    Canvas(Modifier.fillMaxWidth().height(8.dp)) {
+        val gap = if (seasons.size > 1) 3.dp.toPx() else 0f
+        val usable = size.width - gap * (seasons.size - 1)
+        val radius = CornerRadius(size.height / 2)
+        var x = 0f
+        seasons.forEach { s ->
+            val width = usable * s.episodeCount / total
+            drawRoundRect(track, Offset(x, 0f), Size(width, size.height), radius)
+            val watched = watchedIn(s)
+            if (watched > 0) {
+                drawRoundRect(filled, Offset(x, 0f), Size(width * watched / s.episodeCount, size.height), radius)
+            }
+            x += width + gap
+        }
+    }
+    if (seasons.size in 2..12) {
+        Spacer(Modifier.height(4.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+            seasons.forEach { s ->
+                Text(
+                    text = "S${s.number}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (watchedIn(s) > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    modifier = Modifier.weight(s.episodeCount.toFloat()),
+                )
             }
         }
     }
