@@ -1,5 +1,11 @@
 package com.personal.shelf.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -72,6 +78,8 @@ fun PriorityPicker(
     var picking by remember { mutableStateOf<Int?>(null) }
     var start by remember { mutableStateOf(value) }
     var hint by remember { mutableStateOf(false) }
+    // The number the scale shows, kept while it fades out after the finger lifts.
+    var lastShown by remember { mutableStateOf(value) }
     val stepPx = with(LocalDensity.current) { STEP.toPx() }
     val paddingPx = with(LocalDensity.current) { SCALE_PADDING.toPx() }
     val haptics = LocalHapticFeedback.current
@@ -145,13 +153,22 @@ fun PriorityPicker(
                 color = MaterialTheme.colorScheme.onSecondaryContainer,
             )
         }
-        val shown = picking
-        if (shown != null) {
+        // The scale fades (and slightly grows) in while you hold, and fades out after you let go.
+        val showing = remember { MutableTransitionState(false) }
+        showing.targetState = picking != null
+        if (picking != null) lastShown = picking!!
+        if (showing.currentState || showing.targetState) {
             Popup(
                 popupPositionProvider = remember(start) { ScalePosition(start, stepPx, paddingPx, anchor) },
                 properties = PopupProperties(focusable = false),
             ) {
-                PriorityScale(shown)
+                AnimatedVisibility(
+                    visibleState = showing,
+                    enter = fadeIn(tween(160)) + scaleIn(tween(160), initialScale = 0.92f),
+                    exit = fadeOut(tween(140)),
+                ) {
+                    PriorityScale(lastShown)
+                }
             }
         }
     }
@@ -231,21 +248,3 @@ private class ScalePosition(
     }
 }
 
-/** A small "↑8" / "↓3" tag for a title whose priority isn't the default 5. */
-@Composable
-fun PriorityBadge(priority: Int, modifier: Modifier = Modifier) {
-    val high = priority > PRIORITY_DEFAULT
-    Text(
-        text = (if (high) "↑" else "↓") + priority,
-        style = MaterialTheme.typography.labelSmall,
-        fontWeight = FontWeight.Bold,
-        color = if (high) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
-        modifier = modifier
-            .padding(6.dp)
-            .background(
-                if (high) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
-                RoundedCornerShape(6.dp),
-            )
-            .padding(horizontal = 6.dp, vertical = 2.dp),
-    )
-}

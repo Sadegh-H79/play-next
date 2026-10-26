@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredHeight
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
@@ -31,6 +32,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -41,6 +43,7 @@ import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.BookmarkAdd
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Done
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Language
@@ -73,6 +76,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.FloatState
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.rememberUpdatedState
@@ -83,6 +87,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -109,6 +114,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.personal.shelf.data.LibraryRepository
 import com.personal.shelf.data.MediaRepository
 import com.personal.shelf.data.local.CollectionWithCount
@@ -137,6 +143,9 @@ import com.personal.shelf.ui.MessageBox
 import com.personal.shelf.ui.Placeholder
 import com.personal.shelf.ui.PlaceholderRow
 import com.personal.shelf.ui.Poster
+import com.personal.shelf.ui.PullDownState
+import com.personal.shelf.ui.pullDownPage
+import com.personal.shelf.ui.rememberPullDownState
 import com.personal.shelf.ui.SectionTitle
 import com.personal.shelf.ui.StarGold
 import com.personal.shelf.ui.ratingColor
@@ -285,7 +294,15 @@ fun DetailScreen(
         }
     }
 
+    // Pull down at the top: first the banner opens, then the page slides away to the tab it came from.
+    val listState = rememberLazyListState()
+    val pullDown = rememberPullDownState(
+        isAtTop = { listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0 },
+        onExit = onExit,
+    )
+
     Scaffold(
+        modifier = Modifier.pullDownPage(pullDown),
         topBar = {
             TopAppBar(
                 title = {},
@@ -320,7 +337,8 @@ fun DetailScreen(
                 onRating = vm::setRating,
                 onProgress = vm::setProgress,
                 onCollections = { showCollections = true },
-                onExit = onExit,
+                listState = listState,
+                pullDown = pullDown,
                 onOpen = onOpen,
                 onPerson = onPerson,
             )
@@ -372,7 +390,8 @@ private fun DetailContent(
     onRating: (Int?) -> Unit,
     onProgress: (EpisodeProgress?) -> Unit,
     onCollections: () -> Unit,
-    onExit: () -> Unit,
+    listState: LazyListState,
+    pullDown: PullDownState,
     onOpen: (MediaType, String) -> Unit,
     onPerson: (PersonSource, String) -> Unit,
 ) {
@@ -386,84 +405,17 @@ private fun DetailContent(
         runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
     }
 
-    // Pull-down gestures at the top of the page: the first expands the banner to the image's own
-    // shape, the next one leaves to the tab this page was opened from.
-    val listState = rememberLazyListState()
-    val backdrop = detail?.backdropUrl
-    var expanded by rememberSaveable { mutableStateOf(false) }
-    val expand = animateFloatAsState(if (expanded) 1f else 0f, tween(350), label = "banner")
-    val pull = remember { mutableFloatStateOf(0f) }
-    val threshold = with(LocalDensity.current) { PULL_THRESHOLD.toPx() }
-    val canExpand = backdrop != null
-    val pullReady by remember { derivedStateOf { pull.floatValue >= threshold } }
-    val exit by rememberUpdatedState(onExit)
-    val gestures = remember(canExpand, threshold) {
-        object : NestedScrollConnection {
-            var leaving = false
-
-            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                if (source != NestedScrollSource.UserInput || available.y >= 0f) return Offset.Zero
-                // Finger moving back up: undo the pull first.
-                if (pull.floatValue > 0f) return Offset(0f, adjustPull(available.y))
-                // Pushing up on an expanded banner while at the top folds it back.
-                val atTop = listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0
-                if (expanded && atTop) {
-                    expanded = false
-                    return Offset(0f, available.y)
-                }
-                return Offset.Zero
-            }
-
-            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-                // Only what the list couldn't use (it's already at the top) becomes a pull.
-                if (source != NestedScrollSource.UserInput || available.y <= 0f) return Offset.Zero
-                return Offset(0f, adjustPull(available.y))
-            }
-
-            override suspend fun onPreFling(available: Velocity): Velocity {
-                val start = pull.floatValue
-                if (start <= 0f) return Velocity.Zero
-                if (start >= threshold) {
-                    if (canExpand && !expanded) {
-                        expanded = true
-                    } else if (!leaving) {
-                        leaving = true
-                        exit()
-                    }
-                }
-                animate(start, 0f, animationSpec = spring(stiffness = Spring.StiffnessMediumLow)) { value, _ ->
-                    pull.floatValue = value
-                }
-                return available
-            }
-
-            /** Moves the pull by half the finger's movement (it feels springy); returns what was used. */
-            private fun adjustPull(deltaY: Float): Float {
-                val before = pull.floatValue
-                val after = (before + deltaY * PULL_RESISTANCE).coerceIn(0f, threshold * 2f)
-                pull.floatValue = after
-                return (after - before) / PULL_RESISTANCE
-            }
-        }
-    }
-
     LazyColumn(
         state = listState,
         contentPadding = PaddingValues(bottom = bottomPadding + 24.dp),
-        modifier = Modifier.nestedScroll(gestures),
+        modifier = Modifier.nestedScroll(pullDown.connection),
     ) {
         // Header: backdrop, poster, title
         item(key = "header") {
             BannerHeader(
-                backdrop = backdrop,
+                backdrop = detail?.backdropUrl,
                 loading = detail == null,
-                pull = pull,
-                expand = expand,
-                hint = when {
-                    canExpand && !expanded -> if (pullReady) "Release to expand" else "Pull to expand"
-                    else -> if (pullReady) "Release to go back" else "Pull to go back"
-                },
-                threshold = threshold,
+                pullDown = pullDown,
             ) {
                 Row(
                     verticalAlignment = Alignment.Bottom,
@@ -515,10 +467,25 @@ private fun DetailContent(
         item {
             Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
                 if (saved == null) {
-                    Button(onClick = { onStatus(Status.WANT) }, modifier = Modifier.fillMaxWidth()) {
-                        Icon(Icons.Outlined.BookmarkAdd, contentDescription = null)
-                        Spacer(Modifier.width(8.dp))
-                        Text("Add to ${Status.WANT.labelFor(type)}")
+                    // A split button: the wide part adds to the want list, the narrow part on the right
+                    // marks it as already watched/played in one tap.
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Button(
+                            onClick = { onStatus(Status.WANT) },
+                            shape = RoundedCornerShape(topStart = 50.dp, bottomStart = 50.dp, topEnd = 6.dp, bottomEnd = 6.dp),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(Icons.Outlined.BookmarkAdd, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Add to ${Status.WANT.labelFor(type)}", maxLines = 1)
+                        }
+                        Button(
+                            onClick = { onStatus(Status.DONE) },
+                            shape = RoundedCornerShape(topStart = 6.dp, bottomStart = 6.dp, topEnd = 50.dp, bottomEnd = 50.dp),
+                            contentPadding = PaddingValues(horizontal = 14.dp),
+                        ) {
+                            Icon(Icons.Outlined.Done, contentDescription = "Mark as ${Status.DONE.labelFor(type)}")
+                        }
                     }
                 } else {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -539,7 +506,7 @@ private fun DetailContent(
                         PriorityPicker(
                             value = saved.priorityValue,
                             onSet = onPriority,
-                            modifier = Modifier.padding(top = 10.dp),
+                            modifier = Modifier.align(Alignment.End).padding(top = 10.dp),
                         )
                     }
                     // You can rate something you're partway through as well as something finished.
@@ -749,27 +716,24 @@ private fun DetailContent(
     }
 }
 
-private val PULL_THRESHOLD = 72.dp
-private const val PULL_RESISTANCE = 0.5f
-
 /**
  * The backdrop with the poster and title over its lower edge.
  *
- * Collapsed, the banner is at most [COLLAPSED_BANNER] tall (cropped around its centre) and fades
- * into the page. Expanded, it's shown whole at the image's own aspect ratio, with nothing over it.
- * While being pulled it stretches (zooming in, never distorting). Sizes are read in the layout
- * phase so the drag and the animation don't recompose the header every frame.
+ * Collapsed, the banner shows the middle [COLLAPSED_BANNER] of the image and fades into the page.
+ * Pulling down (see [PullDownState]) opens it with the finger until the whole image shows at its own
+ * aspect ratio, with nothing over it. The image itself is always laid out at full size and only
+ * uncovered, never re-scaled, and every size is read in the layout phase, so the drag doesn't
+ * recompose or reload anything.
  */
 @Composable
 private fun BannerHeader(
     backdrop: String?,
     loading: Boolean,
-    pull: FloatState,
-    expand: State<Float>,
-    hint: String,
-    threshold: Float,
+    pullDown: PullDownState,
     content: @Composable BoxScope.() -> Unit,
 ) {
+    val context = LocalContext.current
+    val density = LocalDensity.current
     val screenWidth = LocalConfiguration.current.screenWidthDp.dp
     var aspect by remember(backdrop) { mutableFloatStateOf(16f / 9f) }
     val full = (screenWidth / aspect).coerceAtMost(screenWidth * 1.25f)
@@ -779,10 +743,19 @@ private fun BannerHeader(
         else -> 160.dp
     }
     val surface = MaterialTheme.colorScheme.surface
-
-    fun Density.bannerPx(): Float = lerp(collapsed, if (backdrop != null) full else collapsed, expand.value).toPx() + pull.floatValue
-    // The part of the poster row hanging below the banner: more when expanded, so it covers nothing.
-    fun Density.belowPx(): Float = lerp(80.dp, 180.dp, if (backdrop != null) expand.value else 0f).toPx()
+    // A fixed request size: otherwise the image loader would restart whenever the banner's height changes.
+    val request = remember(backdrop) {
+        backdrop?.let { ImageRequest.Builder(context).data(it).size(coil.size.Size.ORIGINAL).build() }
+    }
+    // Opening grows two things: the banner (to the image's full height) and the part of the poster row
+    // hanging below it (so the poster stops covering the image). Together they add up to exactly the
+    // distance pulled, so everything under the header moves 1:1 with the finger.
+    val collapsedPx = with(density) { collapsed.toPx() }
+    val bannerGrowth = if (backdrop != null) with(density) { (full - collapsed).toPx() } else 0f
+    val belowGrowth = if (backdrop != null) with(density) { (BELOW_OPEN - BELOW_CLOSED).toPx() } else 0f
+    SideEffect { pullDown.expandRange = bannerGrowth + belowGrowth }
+    fun bannerPx(): Float = collapsedPx + bannerGrowth * pullDown.expandFraction
+    fun Density.belowPx(): Float = BELOW_CLOSED.toPx() + belowGrowth * pullDown.expandFraction
     val bannerHeight = Modifier.layout { measurable, constraints ->
         val h = bannerPx().roundToInt()
         val placeable = measurable.measure(constraints.copy(minHeight = h, maxHeight = h))
@@ -798,24 +771,28 @@ private fun BannerHeader(
                 layout(placeable.width, h) { placeable.place(0, 0) }
             },
     ) {
-        if (backdrop != null) {
-            AsyncImage(
-                model = backdrop,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                alignment = Alignment.Center,
-                onSuccess = { state ->
-                    val size = state.painter.intrinsicSize
-                    if (size.width > 0f && size.height > 0f) aspect = size.width / size.height
-                },
-                modifier = Modifier.fillMaxWidth().then(bannerHeight),
-            )
-            // Fades the banner into the page; gone once expanded so the whole image shows.
+        if (request != null) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier.fillMaxWidth().then(bannerHeight).clipToBounds(),
+            ) {
+                AsyncImage(
+                    model = request,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    onSuccess = { state ->
+                        val size = state.painter.intrinsicSize
+                        if (size.width > 0f && size.height > 0f) aspect = size.width / size.height
+                    },
+                    modifier = Modifier.fillMaxWidth().requiredHeight(full),
+                )
+            }
+            // Fades the banner into the page; gone once open so the whole image shows.
             Box(
                 Modifier
                     .fillMaxWidth()
                     .then(bannerHeight)
-                    .graphicsLayer { alpha = 1f - expand.value }
+                    .graphicsLayer { alpha = 1f - pullDown.expandFraction }
                     .background(Brush.verticalGradient(0.35f to Color.Transparent, 1f to surface)),
             )
         }
@@ -826,23 +803,13 @@ private fun BannerHeader(
                 .height(110.dp)
                 .background(Brush.verticalGradient(0f to Color.Black.copy(alpha = 0.35f), 1f to Color.Transparent)),
         )
-        Text(
-            text = hint,
-            style = MaterialTheme.typography.labelLarge,
-            color = Color.White,
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .statusBarsPadding()
-                .padding(top = 64.dp)
-                .graphicsLayer { alpha = (pull.floatValue / threshold).coerceIn(0f, 1f) }
-                .background(Color.Black.copy(alpha = 0.45f), RoundedCornerShape(50))
-                .padding(horizontal = 14.dp, vertical = 6.dp),
-        )
         content()
     }
 }
 
 private val COLLAPSED_BANNER = 200.dp
+private val BELOW_CLOSED = 80.dp
+private val BELOW_OPEN = 180.dp
 
 /** "Watched up to S2 E5 · 14 of 30 episodes", with buttons to pick an episode or move on by one. */
 @Composable

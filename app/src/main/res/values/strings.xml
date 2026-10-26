@@ -1,7 +1,7 @@
 <resources>
     <string name="app_name">Shelf</string>
-    <string name="widget_name">Shelf · Up next</string>
+    <string name="widget_name">Shelf · Up next list</string>
     <string name="widget_description">Upcoming releases and new episodes from your list</string>
-    <string name="next_up_widget_name">Shelf · Next up</string>
+    <string name="next_up_widget_name">Shelf · Up next</string>
     <string name="next_up_widget_description">The very next release or episode from your list</string>
 </resources>

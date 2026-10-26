@@ -22,6 +22,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Close
@@ -337,7 +338,19 @@ fun DiscoverScreen(
     Scaffold(
         topBar = {
             Column {
-                TopAppBar(title = { Text("Discover") })
+                // While a search is typed, the title becomes a back button that leaves search mode.
+                if (query.isNotEmpty()) {
+                    TopAppBar(
+                        title = { Text("Search") },
+                        navigationIcon = {
+                            IconButton(onClick = { vm.setQuery(""); focusManager.clearFocus() }) {
+                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to Discover")
+                            }
+                        },
+                    )
+                } else {
+                    TopAppBar(title = { Text("Discover") })
+                }
                 ScrollableTabRow(
                     selectedTabIndex = discoverTabs.indexOf(state.tab),
                     edgePadding = 16.dp,

@@ -49,13 +49,13 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.zIndex
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
@@ -70,8 +70,6 @@ import com.personal.shelf.data.local.priorityValue
 import com.personal.shelf.data.local.statusValue
 import com.personal.shelf.model.EpisodeProgress
 import com.personal.shelf.model.MediaType
-import com.personal.shelf.model.PRIORITY_DEFAULT
-import com.personal.shelf.ui.PriorityBadge
 import com.personal.shelf.ui.PriorityPicker
 import com.personal.shelf.model.Status
 import com.personal.shelf.model.UpcomingItem
@@ -240,66 +238,98 @@ fun LibraryScreen(
             )
             return@Scaffold
         }
-        LazyVerticalGrid(
-            state = grid,
-            columns = GridCells.Adaptive(108.dp),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-            modifier = Modifier
-                .padding(padding)
-                .fillMaxSize(),
-        ) {
-            if (state.upNext.isNotEmpty()) {
-                item(span = { GridItemSpan(maxLineSpan) }) {
-                    UpNextRow(state.upNext, onOpen)
-                }
+        // The status and type filters stay pinned at the top once you scroll past them: a copy is
+        // drawn over the grid as soon as the real one starts to leave the screen.
+        val filtersIndex = if (state.upNext.isNotEmpty()) 1 else 0
+        val pinFilters by remember(filtersIndex) {
+            derivedStateOf {
+                val info = grid.layoutInfo.visibleItemsInfo.firstOrNull { it.key == FILTERS_KEY }
+                if (info != null) info.offset.y < 0 else grid.firstVisibleItemIndex > filtersIndex
             }
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                    Status.entries.forEachIndexed { index, s ->
-                        SegmentedButton(
-                            selected = state.status == s,
-                            onClick = { vm.setStatus(s) },
-                            shape = SegmentedButtonDefaults.itemShape(index, Status.entries.size),
-                        ) { Text(s.labelFor(state.type), maxLines = 1) }
+        }
+        Box(Modifier.padding(padding).fillMaxSize()) {
+            LazyVerticalGrid(
+                state = grid,
+                columns = GridCells.Adaptive(108.dp),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                if (state.upNext.isNotEmpty()) {
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        UpNextRow(state.upNext, onOpen)
                     }
                 }
-            }
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val filters = listOf<MediaType?>(null) + MediaType.entries
-                    items(filters) { t ->
-                        FilterChip(
-                            selected = state.type == t,
-                            onClick = { vm.setType(t) },
-                            label = { Text("${t?.plural ?: "All"} ${state.counts[t] ?: 0}") },
+                item(key = FILTERS_KEY, span = { GridItemSpan(maxLineSpan) }) {
+                    LibraryFilters(state, vm::setStatus, vm::setType)
+                }
+                if (state.items.isEmpty()) {
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        Text(
+                            text = "Nothing here yet.",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(vertical = 32.dp),
                         )
                     }
                 }
-            }
-            if (state.items.isEmpty()) {
-                item(span = { GridItemSpan(maxLineSpan) }) {
-                    Text(
-                        text = "Nothing here yet.",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(vertical = 32.dp),
+                items(state.items, key = { it.id }) { item ->
+                    LibraryCard(
+                        item = item,
+                        onOpen = { onOpen(item.mediaType, item.sourceId) },
+                        onStatus = { vm.changeStatus(item, it) },
+                        onPriority = { vm.setPriority(item, it) },
+                        onRemove = { vm.remove(item) },
                     )
                 }
             }
-            items(state.items, key = { it.id }) { item ->
-                LibraryCard(
-                    item = item,
-                    onOpen = { onOpen(item.mediaType, item.sourceId) },
-                    onStatus = { vm.changeStatus(item, it) },
-                    onPriority = { vm.setPriority(item, it) },
-                    onRemove = { vm.remove(item) },
-                )
+            if (pinFilters) {
+                Surface(color = MaterialTheme.colorScheme.background, shadowElevation = 3.dp) {
+                    LibraryFilters(
+                        state,
+                        vm::setStatus,
+                        vm::setType,
+                        Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 10.dp),
+                    )
+                }
             }
         }
     }
 }
 
+
+private const val FILTERS_KEY = "filters"
+
+/** The status buttons (To watch / Watching / Watched) and the type chips with their counts. */
+@Composable
+private fun LibraryFilters(
+    state: LibraryState,
+    onStatus: (Status) -> Unit,
+    onType: (MediaType?) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+            Status.entries.forEachIndexed { index, s ->
+                SegmentedButton(
+                    selected = state.status == s,
+                    onClick = { onStatus(s) },
+                    shape = SegmentedButtonDefaults.itemShape(index, Status.entries.size),
+                ) { Text(s.labelFor(state.type), maxLines = 1) }
+            }
+        }
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            val filters = listOf<MediaType?>(null) + MediaType.entries
+            items(filters) { t ->
+                FilterChip(
+                    selected = state.type == t,
+                    onClick = { onType(t) },
+                    label = { Text("${t?.plural ?: "All"} ${state.counts[t] ?: 0}") },
+                )
+            }
+        }
+    }
+}
 /** Poster with a long-press menu for quickly changing status (and priority), like Sequel. */
 @Composable
 private fun LibraryCard(
@@ -313,7 +343,6 @@ private fun LibraryCard(
     val wanted = item.statusValue == Status.WANT
     val priority = item.priorityValue
     Box {
-        if (wanted && priority != PRIORITY_DEFAULT) PriorityBadge(priority, Modifier.align(Alignment.TopStart).zIndex(1f))
         PosterCard(
             title = item.title,
             subtitle = listOfNotNull(
@@ -332,7 +361,7 @@ private fun LibraryCard(
                 PriorityPicker(
                     value = priority,
                     onSet = { menu = false; onPriority(it) },
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    modifier = Modifier.align(Alignment.End).padding(horizontal = 12.dp, vertical = 6.dp),
                 )
                 HorizontalDivider()
             }

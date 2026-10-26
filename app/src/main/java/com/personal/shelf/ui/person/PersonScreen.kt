@@ -16,6 +16,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -36,6 +37,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -53,6 +55,8 @@ import com.personal.shelf.ui.LoadingBox
 import com.personal.shelf.ui.MessageBox
 import com.personal.shelf.ui.PosterCard
 import com.personal.shelf.ui.appViewModel
+import com.personal.shelf.ui.pullDownPage
+import com.personal.shelf.ui.rememberPullDownState
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
@@ -88,13 +92,23 @@ fun PersonScreen(
     source: PersonSource,
     id: String,
     onBack: () -> Unit,
+    /** Closes every page opened on top of the tab (the pull-down gesture). */
+    onExit: () -> Unit,
     onOpen: (MediaType, String) -> Unit,
 ) {
     val vm = appViewModel { PersonViewModel(source, id, it.media) }
     val state by vm.state.collectAsStateWithLifecycle()
     val title = (state as? Loadable.Loaded)?.value?.name.orEmpty()
 
+    // Pull down at the top to slide the page away, back to the tab it was opened from.
+    val grid = rememberLazyGridState()
+    val pullDown = rememberPullDownState(
+        isAtTop = { grid.firstVisibleItemIndex == 0 && grid.firstVisibleItemScrollOffset == 0 },
+        onExit = onExit,
+    )
+
     Scaffold(
+        modifier = Modifier.pullDownPage(pullDown),
         topBar = {
             TopAppBar(
                 title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
@@ -110,12 +124,14 @@ fun PersonScreen(
             is Loadable.Loaded -> {
                 val person = s.value
                 LazyVerticalGrid(
+                    state = grid,
                     columns = GridCells.Adaptive(108.dp),
                     contentPadding = PaddingValues(16.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                     modifier = Modifier
                         .padding(padding)
+                        .nestedScroll(pullDown.connection)
                         .fillMaxSize(),
                 ) {
                     item(span = { GridItemSpan(maxLineSpan) }) {

@@ -1,6 +1,9 @@
 package com.personal.shelf.ui
 
 import android.net.Uri
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.padding
@@ -138,6 +141,9 @@ fun ShelfNavHost(openItemId: String?, sharedQuery: String?) {
             startDestination = Routes.LIBRARY,
             // Consuming the tab bar's height lets screens add only the keyboard's extra height.
             modifier = Modifier.padding(padding).consumeWindowInsets(padding),
+            // Quicker than the default 0.7 s cross-fade, so switching pages feels snappy.
+            enterTransition = { fadeIn(tween(PAGE_FADE_MS)) },
+            exitTransition = { fadeOut(tween(PAGE_FADE_MS)) },
         ) {
             composable(Routes.LIBRARY) {
                 LibraryScreen(onOpen = openItem, onSearch = { startSearch(null) }, scrollToTop = libraryReselected)
@@ -175,6 +181,7 @@ fun ShelfNavHost(openItemId: String?, sharedQuery: String?) {
                     source = source,
                     id = entry.arguments?.getString("id").orEmpty(),
                     onBack = { nav.popBackStack() },
+                    onExit = { nav.backToTab() },
                     onOpen = openItem,
                 )
             }
@@ -204,3 +211,4 @@ fun ShelfNavHost(openItemId: String?, sharedQuery: String?) {
 }
 
 private fun Flow<String>.only(route: String): Flow<Unit> = filter { it == route }.map { }
+private const val PAGE_FADE_MS = 200

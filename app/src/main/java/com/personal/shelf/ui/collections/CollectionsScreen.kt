@@ -139,7 +139,6 @@ fun CollectionsScreen(onOpenCollection: (Long) -> Unit, scrollToTop: Flow<Unit>)
                     ListItem(
                         headlineContent = { Text(c.name) },
                         supportingContent = { Text(countLabel(c.count)) },
-                        leadingContent = { CollectionCover(c, Modifier.width(44.dp)) },
                         modifier = Modifier.clickable { onOpenCollection(c.id) },
                     )
                 }
