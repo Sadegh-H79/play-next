@@ -51,7 +51,11 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            // R8 optimizes and strips unused code. Compose runs noticeably smoother in an optimized,
+            // non-debuggable build than in a debug one, so this is the build to use day to day.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             // Personal-use build: signed with the same key as debug builds so it installs directly.
             signingConfig = signingConfigs.getByName("debug")
         }

@@ -145,16 +145,19 @@ fun ratingColor(rating: Double): Color = when {
 }
 
 /**
- * Width of a poster in a horizontal row, chosen so a whole number of posters (at least 3) fills the
- * screen exactly instead of the last one being cut off at the right edge.
+ * Width of a poster in a horizontal row, chosen so a whole number of posters (at least 3) fits the
+ * screen, with nothing cut off at the right edge.
  */
 @Composable
 fun rowPosterWidth(): Dp {
     val screen = LocalConfiguration.current.screenWidthDp
     return remember(screen) {
-        val available = screen - 2 * ROW_PADDING
-        val count = ((available + ROW_GAP) / (118f + ROW_GAP)).roundToInt().coerceAtLeast(3)
-        ((available - ROW_GAP * (count - 1)) / count).dp
+        // Each poster plus the gap after it takes an equal share of the width right of the left margin,
+        // so the last whole poster ends one gap from the edge and the next one starts exactly at the
+        // edge: no sliver of it peeking in.
+        val available = screen - ROW_PADDING
+        val count = (available / (118f + ROW_GAP)).roundToInt().coerceAtLeast(3)
+        (available / count - ROW_GAP).dp
     }
 }
 
