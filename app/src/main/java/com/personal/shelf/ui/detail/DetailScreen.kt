@@ -2,10 +2,16 @@ package com.personal.shelf.ui.detail
 
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -16,6 +22,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -23,6 +30,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -56,20 +64,37 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.FloatState
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.Velocity
+import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -114,6 +139,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.text.NumberFormat
 import java.time.LocalDate
+import kotlin.math.roundToInt
 
 class DetailViewModel(
     private val type: MediaType,
@@ -264,6 +290,7 @@ fun DetailScreen(
                 onRating = vm::setRating,
                 onProgress = vm::setProgress,
                 onCollections = { showCollections = true },
+                onExit = onExit,
                 onOpen = onOpen,
                 onPerson = onPerson,
             )
@@ -297,6 +324,7 @@ private fun DetailContent(
     onRating: (Int?) -> Unit,
     onProgress: (EpisodeProgress?) -> Unit,
     onCollections: () -> Unit,
+    onExit: () -> Unit,
     onOpen: (MediaType, String) -> Unit,
     onPerson: (PersonSource, String) -> Unit,
 ) {
@@ -310,29 +338,85 @@ private fun DetailContent(
         runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
     }
 
-    LazyColumn(contentPadding = PaddingValues(bottom = bottomPadding + 24.dp)) {
-        // Header: backdrop, poster, title
-        item {
-            val backdrop = detail?.backdropUrl
-            Box(Modifier.fillMaxWidth().height(if (backdrop != null || detail == null) 300.dp else 240.dp)) {
-                if (backdrop != null) {
-                    AsyncImage(
-                        model = backdrop,
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxWidth().height(220.dp),
-                    )
+    // Pull-down gestures at the top of the page: the first expands the banner to the image's own
+    // shape, the next one leaves to the tab this page was opened from.
+    val listState = rememberLazyListState()
+    val backdrop = detail?.backdropUrl
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    val expand = animateFloatAsState(if (expanded) 1f else 0f, tween(350), label = "banner")
+    val pull = remember { mutableFloatStateOf(0f) }
+    val threshold = with(LocalDensity.current) { PULL_THRESHOLD.toPx() }
+    val canExpand = backdrop != null
+    val pullReady by remember { derivedStateOf { pull.floatValue >= threshold } }
+    val exit by rememberUpdatedState(onExit)
+    val gestures = remember(canExpand, threshold) {
+        object : NestedScrollConnection {
+            var leaving = false
+
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (source != NestedScrollSource.UserInput || available.y >= 0f) return Offset.Zero
+                // Finger moving back up: undo the pull first.
+                if (pull.floatValue > 0f) return Offset(0f, adjustPull(available.y))
+                // Pushing up on an expanded banner while at the top folds it back.
+                val atTop = listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0
+                if (expanded && atTop) {
+                    expanded = false
+                    return Offset(0f, available.y)
                 }
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                0f to Color.Transparent,
-                                0.75f to MaterialTheme.colorScheme.surface,
-                            )
-                        )
-                )
+                return Offset.Zero
+            }
+
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                // Only what the list couldn't use (it's already at the top) becomes a pull.
+                if (source != NestedScrollSource.UserInput || available.y <= 0f) return Offset.Zero
+                return Offset(0f, adjustPull(available.y))
+            }
+
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                val start = pull.floatValue
+                if (start <= 0f) return Velocity.Zero
+                if (start >= threshold) {
+                    if (canExpand && !expanded) {
+                        expanded = true
+                    } else if (!leaving) {
+                        leaving = true
+                        exit()
+                    }
+                }
+                animate(start, 0f, animationSpec = spring(stiffness = Spring.StiffnessMediumLow)) { value, _ ->
+                    pull.floatValue = value
+                }
+                return available
+            }
+
+            /** Moves the pull by half the finger's movement (it feels springy); returns what was used. */
+            private fun adjustPull(deltaY: Float): Float {
+                val before = pull.floatValue
+                val after = (before + deltaY * PULL_RESISTANCE).coerceIn(0f, threshold * 2f)
+                pull.floatValue = after
+                return (after - before) / PULL_RESISTANCE
+            }
+        }
+    }
+
+    LazyColumn(
+        state = listState,
+        contentPadding = PaddingValues(bottom = bottomPadding + 24.dp),
+        modifier = Modifier.nestedScroll(gestures),
+    ) {
+        // Header: backdrop, poster, title
+        item(key = "header") {
+            BannerHeader(
+                backdrop = backdrop,
+                loading = detail == null,
+                pull = pull,
+                expand = expand,
+                hint = when {
+                    canExpand && !expanded -> if (pullReady) "Release to expand" else "Pull to expand"
+                    else -> if (pullReady) "Release to go back" else "Pull to go back"
+                },
+                threshold = threshold,
+            ) {
                 Row(
                     verticalAlignment = Alignment.Bottom,
                     modifier = Modifier
@@ -590,6 +674,101 @@ private fun DetailContent(
         )
     }
 }
+
+private val PULL_THRESHOLD = 72.dp
+private const val PULL_RESISTANCE = 0.5f
+
+/**
+ * The backdrop with the poster and title over its lower edge.
+ *
+ * Collapsed, the banner is at most [COLLAPSED_BANNER] tall (cropped around its centre) and fades
+ * into the page. Expanded, it's shown whole at the image's own aspect ratio, with nothing over it.
+ * While being pulled it stretches (zooming in, never distorting). Sizes are read in the layout
+ * phase so the drag and the animation don't recompose the header every frame.
+ */
+@Composable
+private fun BannerHeader(
+    backdrop: String?,
+    loading: Boolean,
+    pull: FloatState,
+    expand: State<Float>,
+    hint: String,
+    threshold: Float,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    val screenWidth = LocalConfiguration.current.screenWidthDp.dp
+    var aspect by remember(backdrop) { mutableFloatStateOf(16f / 9f) }
+    val full = (screenWidth / aspect).coerceAtMost(screenWidth * 1.25f)
+    val collapsed = when {
+        backdrop != null -> minOf(full, COLLAPSED_BANNER)
+        loading -> COLLAPSED_BANNER
+        else -> 160.dp
+    }
+    val surface = MaterialTheme.colorScheme.surface
+
+    fun Density.bannerPx(): Float = lerp(collapsed, if (backdrop != null) full else collapsed, expand.value).toPx() + pull.floatValue
+    // The part of the poster row hanging below the banner: more when expanded, so it covers nothing.
+    fun Density.belowPx(): Float = lerp(80.dp, 180.dp, if (backdrop != null) expand.value else 0f).toPx()
+    val bannerHeight = Modifier.layout { measurable, constraints ->
+        val h = bannerPx().roundToInt()
+        val placeable = measurable.measure(constraints.copy(minHeight = h, maxHeight = h))
+        layout(placeable.width, h) { placeable.place(0, 0) }
+    }
+
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .layout { measurable, constraints ->
+                val h = (bannerPx() + belowPx()).roundToInt()
+                val placeable = measurable.measure(constraints.copy(minHeight = h, maxHeight = h))
+                layout(placeable.width, h) { placeable.place(0, 0) }
+            },
+    ) {
+        if (backdrop != null) {
+            AsyncImage(
+                model = backdrop,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                alignment = Alignment.Center,
+                onSuccess = { state ->
+                    val size = state.painter.intrinsicSize
+                    if (size.width > 0f && size.height > 0f) aspect = size.width / size.height
+                },
+                modifier = Modifier.fillMaxWidth().then(bannerHeight),
+            )
+            // Fades the banner into the page; gone once expanded so the whole image shows.
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .then(bannerHeight)
+                    .graphicsLayer { alpha = 1f - expand.value }
+                    .background(Brush.verticalGradient(0.35f to Color.Transparent, 1f to surface)),
+            )
+        }
+        // Keeps the status bar and back button readable on bright images.
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(110.dp)
+                .background(Brush.verticalGradient(0f to Color.Black.copy(alpha = 0.35f), 1f to Color.Transparent)),
+        )
+        Text(
+            text = hint,
+            style = MaterialTheme.typography.labelLarge,
+            color = Color.White,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .statusBarsPadding()
+                .padding(top = 64.dp)
+                .graphicsLayer { alpha = (pull.floatValue / threshold).coerceIn(0f, 1f) }
+                .background(Color.Black.copy(alpha = 0.45f), RoundedCornerShape(50))
+                .padding(horizontal = 14.dp, vertical = 6.dp),
+        )
+        content()
+    }
+}
+
+private val COLLAPSED_BANNER = 200.dp
 
 /** "Watched up to S2 E5 · 14 of 30 episodes", with buttons to pick an episode or move on by one. */
 @Composable
