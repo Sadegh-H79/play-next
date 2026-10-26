@@ -81,18 +81,29 @@ class MediaRepository(
 
     fun knownSummary(key: String): MediaSummary? = synchronized(seen) { seen[key] }
 
+    /** Every title seen recently, for instant search suggestions without a network request. */
+    fun recentlySeen(): List<MediaSummary> = synchronized(seen) { seen.values.toList() }
+
     // ---------------- Search ----------------
 
-    /** Emits a result each time one of the sources answers, so fast sources show up first. */
-    fun search(query: String): Flow<SearchResult> = channelFlow {
-        val sources = listOf<Pair<String, suspend () -> List<MediaSummary>>>(
-            "Movies & series" to { requireTmdb().search(query, false).results.mapNotNull { it.toSummary() } },
-            "Games" to {
-                val q = query.replace("\"", "")
-                requireIgdb().games("search \"$q\"; ${IgdbClient.SUMMARY_FIELDS} where version_parent = null; limit 20;")
-                    .map { it.toSummary() }
-            },
-        )
+    /**
+     * Searches only the sources for [type] (all of them when null), so a Games search never waits
+     * for TMDB. Emits a result each time one of the sources answers, so fast sources show up first.
+     */
+    fun search(query: String, type: MediaType? = null): Flow<SearchResult> = channelFlow {
+        val sources = buildList<Pair<String, suspend () -> List<MediaSummary>>> {
+            when (type) {
+                null -> add("Movies & series" to { requireTmdb().search(query, false).results.mapNotNull { it.toSummary() } })
+                MediaType.MOVIE -> add("Movies" to {
+                    requireTmdb().searchMovies(query, false).results.mapNotNull { it.toSummary(MediaType.MOVIE) }
+                })
+                MediaType.SERIES -> add("Series" to {
+                    requireTmdb().searchSeries(query, false).results.mapNotNull { it.toSummary(MediaType.SERIES) }
+                })
+                MediaType.GAME -> Unit
+            }
+            if (type == null || type == MediaType.GAME) add("Games" to { searchGames(query) })
+        }
         val done = mutableMapOf<String, Result<List<MediaSummary>>>()
         val lock = Mutex()
         sources.forEach { (name, load) ->
@@ -116,6 +127,25 @@ class MediaRepository(
                 }
             }
         }
+    }
+
+    /**
+     * IGDB's `search` only matches whole words, so "zeld" finds nothing. A second, parallel query
+     * matches the name containing what was typed (most-rated first) and fills in below the real hits.
+     */
+    private suspend fun searchGames(query: String): List<MediaSummary> = coroutineScope {
+        val client = requireIgdb()
+        val q = query.replace("\"", "")
+        val partial = async {
+            runCatching {
+                client.games(
+                    "${IgdbClient.SUMMARY_FIELDS} where name ~ *\"$q\"* & version_parent = null; " +
+                        "sort total_rating_count desc; limit 15;"
+                )
+            }.getOrDefault(emptyList())
+        }
+        val words = client.games("search \"$q\"; ${IgdbClient.SUMMARY_FIELDS} where version_parent = null; limit 20;")
+        (words + partial.await()).distinctBy { it.id }.map { it.toSummary() }
     }
 
     // ---------------- Details ----------------

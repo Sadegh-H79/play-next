@@ -13,6 +13,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.outlined.Add
@@ -32,6 +33,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -48,6 +50,8 @@ import com.personal.shelf.model.MediaType
 import com.personal.shelf.ui.MessageBox
 import com.personal.shelf.ui.PosterCard
 import com.personal.shelf.ui.appViewModel
+import com.personal.shelf.ui.scrollToTop
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -61,10 +65,12 @@ class CollectionsViewModel(private val library: LibraryRepository) : ViewModel()
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun CollectionsScreen(onOpenCollection: (Long) -> Unit) {
+fun CollectionsScreen(onOpenCollection: (Long) -> Unit, scrollToTop: Flow<Unit>) {
     val vm = appViewModel { CollectionsViewModel(it.library) }
     val collections by vm.collections.collectAsStateWithLifecycle()
     var creating by remember { mutableStateOf(false) }
+    val listState = rememberLazyListState()
+    LaunchedEffect(scrollToTop) { scrollToTop.collect { listState.scrollToTop() } }
 
     Scaffold(
         topBar = { TopAppBar(title = { Text("Collections") }) },
@@ -85,6 +91,7 @@ fun CollectionsScreen(onOpenCollection: (Long) -> Unit) {
                 Modifier.padding(padding),
             )
             else -> LazyColumn(
+                state = listState,
                 contentPadding = PaddingValues(bottom = 96.dp),
                 modifier = Modifier.padding(padding).fillMaxSize(),
             ) {

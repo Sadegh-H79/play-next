@@ -1,5 +1,6 @@
 package com.personal.shelf.ui
 
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -20,7 +21,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.gestures.ScrollableState
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
@@ -30,6 +34,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -256,3 +261,54 @@ fun MessageBox(message: String, modifier: Modifier = Modifier, actionLabel: Stri
         }
     }
 }
+
+// ---- Scroll to top (tapping the tab you're already on) ----
+
+/** Scrolls back to the top in [durationMillis], however far down the list is. */
+suspend fun LazyListState.scrollToTop(durationMillis: Int = SCROLL_TOP_MILLIS) {
+    // Very long jumps would make the list build hundreds of rows in a few frames; skip most of them.
+    if (firstVisibleItemIndex > FAR_ITEMS) scrollToItem(FAR_ITEMS)
+    scrollToTopIn(durationMillis) {
+        val visible = layoutInfo.visibleItemsInfo
+        val average = if (visible.isEmpty()) 0f else visible.sumOf { it.size }.toFloat() / visible.size
+        firstVisibleItemIndex * (average + layoutInfo.mainAxisItemSpacing) + firstVisibleItemScrollOffset
+    }
+    scrollToItem(0)
+}
+
+suspend fun LazyGridState.scrollToTop(durationMillis: Int = SCROLL_TOP_MILLIS) {
+    if (firstVisibleItemIndex > FAR_ITEMS) scrollToItem(FAR_ITEMS)
+    scrollToTopIn(durationMillis) {
+        val visible = layoutInfo.visibleItemsInfo
+        if (visible.isEmpty()) return@scrollToTopIn 0f
+        // Items per row and row height, measured from what's on screen.
+        val perRow = visible.groupingBy { it.offset.y }.eachCount().values.max()
+        val rowHeight = visible.maxOf { it.size.height } + layoutInfo.mainAxisItemSpacing
+        firstVisibleItemIndex.toFloat() / perRow * rowHeight + firstVisibleItemScrollOffset
+    }
+    scrollToItem(0)
+}
+
+/**
+ * Each frame scrolls by the share of the remaining distance that the eased timeline says is due,
+ * re-measuring as it goes, so it always lands on the top exactly when the time is up.
+ */
+private suspend fun ScrollableState.scrollToTopIn(durationMillis: Int, remaining: () -> Float) {
+    scroll {
+        val start = withFrameNanos { it }
+        var done = 0f
+        while (true) {
+            val now = withFrameNanos { it }
+            val t = ((now - start) / 1_000_000f / durationMillis).coerceAtMost(1f)
+            val eased = FastOutSlowInEasing.transform(t)
+            val left = remaining()
+            if (left <= 0f) break
+            scrollBy(-(if (t >= 1f) left else left * (eased - done) / (1f - done)))
+            done = eased
+            if (t >= 1f) break
+        }
+    }
+}
+
+private const val SCROLL_TOP_MILLIS = 450
+private const val FAR_ITEMS = 30

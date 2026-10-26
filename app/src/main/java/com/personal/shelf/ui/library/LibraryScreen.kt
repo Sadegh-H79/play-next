@@ -22,6 +22,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -74,7 +75,9 @@ import com.personal.shelf.ui.Poster
 import com.personal.shelf.ui.PosterCard
 import com.personal.shelf.ui.SectionTitle
 import com.personal.shelf.ui.appViewModel
+import com.personal.shelf.ui.scrollToTop
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
@@ -159,6 +162,7 @@ class LibraryViewModel(
 fun LibraryScreen(
     onOpen: (MediaType, String) -> Unit,
     onSearch: () -> Unit,
+    scrollToTop: Flow<Unit>,
 ) {
     val vm = appViewModel { LibraryViewModel(it.library, it.backup) }
     val state by vm.state.collectAsStateWithLifecycle()
@@ -175,6 +179,8 @@ fun LibraryScreen(
         uri?.let { vm.import(it) }
     }
     var menu by remember { mutableStateOf(false) }
+    val grid = rememberLazyGridState()
+    LaunchedEffect(scrollToTop) { scrollToTop.collect { grid.scrollToTop() } }
 
     Scaffold(
         topBar = {
@@ -217,6 +223,7 @@ fun LibraryScreen(
             return@Scaffold
         }
         LazyVerticalGrid(
+            state = grid,
             columns = GridCells.Adaptive(108.dp),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),

@@ -16,6 +16,18 @@ interface TmdbApi {
         @Query("include_adult") includeAdult: Boolean,
     ): TmdbPage<TmdbItem>
 
+    @GET("search/movie")
+    suspend fun searchMovies(
+        @Query("query") query: String,
+        @Query("include_adult") includeAdult: Boolean,
+    ): TmdbPage<TmdbItem>
+
+    @GET("search/tv")
+    suspend fun searchSeries(
+        @Query("query") query: String,
+        @Query("include_adult") includeAdult: Boolean,
+    ): TmdbPage<TmdbItem>
+
     @GET("movie/{id}")
     suspend fun movie(@Path("id") id: String, @Query("append_to_response") append: String?): TmdbDetail
 

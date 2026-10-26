@@ -218,6 +218,8 @@ fun DetailScreen(
     type: MediaType,
     id: String,
     onBack: () -> Unit,
+    /** Leaves every page opened on top of the tab you came from (the second pull-down). */
+    onExit: () -> Unit,
     onOpen: (MediaType, String) -> Unit,
     onPerson: (PersonSource, String) -> Unit,
 ) {
