@@ -235,6 +235,7 @@ class MediaRepository(
                 .filter { it.seasonNumber > 0 && it.episodeCount > 0 } // Season 0 is "Specials".
                 .sortedBy { it.seasonNumber }
                 .map { SeasonInfo(it.seasonNumber, it.episodeCount, it.name) },
+            ongoing = next != null || d.status in ONGOING_STATUSES,
         )
     }
 
@@ -508,3 +509,6 @@ private fun episodeLabel(season: Int, episode: Int, name: String?): String {
     val code = "S${season}E$episode"
     return if (name.isNullOrBlank() || name.startsWith("Episode")) code else "$code · $name"
 }
+
+/** TMDB series statuses that mean more episodes may still come ("Ended" and "Canceled" don't). */
+private val ONGOING_STATUSES = setOf("Returning Series", "In Production", "Planned", "Pilot")

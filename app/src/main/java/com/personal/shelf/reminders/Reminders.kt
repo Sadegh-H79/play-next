@@ -25,6 +25,12 @@ import com.personal.shelf.data.local.mediaType
 import com.personal.shelf.data.local.statusValue
 import com.personal.shelf.model.MediaType
 import com.personal.shelf.model.Status
+import com.personal.shelf.model.countdown
+import com.personal.shelf.model.parseDate
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import java.time.LocalDate
 import java.util.concurrent.TimeUnit
 
@@ -37,14 +43,33 @@ class ReleaseCheckWorker(context: Context, params: WorkerParameters) : Coroutine
     override suspend fun doWork(): Result {
         val container = applicationContext.appContainer
         val library = container.library
-        val today = LocalDate.now().toString()
+        val now = LocalDate.now()
+        val today = now.toString()
+        val all = library.allOnce()
 
-        library.allOnce()
-            .filter { it.statusValue != Status.DONE }
-            .forEach { item ->
-                runCatching { container.media.releaseInfo(item.mediaType, item.sourceId) }
-                    .getOrNull()
-                    ?.let { library.updateRelease(item.id, it) }
+        // A few requests at a time instead of one by one: much quicker with a big library,
+        // without hammering the APIs.
+        all.filter { it.statusValue != Status.DONE }.forEachConcurrently { item ->
+            runCatching { container.media.releaseInfo(item.mediaType, item.sourceId) }
+                .getOrNull()
+                ?.let { library.updateRelease(item.id, it) }
+        }
+
+        // Finished series you asked to follow: a newly announced episode brings them back to Watching.
+        all.filter { it.statusValue == Status.DONE && it.followNewEpisodes && it.mediaType == MediaType.SERIES }
+            .forEachConcurrently { item ->
+                val info = runCatching { container.media.releaseInfo(MediaType.SERIES, item.sourceId) }.getOrNull()
+                    ?: return@forEachConcurrently
+                library.updateRelease(item.id, info)
+                val next = parseDate(info.nextEpisodeDate)
+                if (next == null || next.isBefore(now)) return@forEachConcurrently
+                library.setStatus(item.id, Status.IN_PROGRESS)
+                // Airing today gets the usual "New episode today" below instead.
+                if (next != now) {
+                    val label = info.nextEpisodeLabel?.let { " ($it)" }.orEmpty()
+                    Notifier.notify(applicationContext, item.id, item.title, "New episode announced$label · ${countdown(next, now)}")
+                    library.markNotified(item.id, "announced|${info.nextEpisodeDate}")
+                }
             }
 
         library.allOnce()
@@ -124,4 +149,10 @@ object Notifier {
             // Permission revoked between the check and the call.
         }
     }
+}
+
+/** Runs [block] for every item, at most [parallel] at once, and returns when all are done. */
+private suspend fun <T> List<T>.forEachConcurrently(parallel: Int = 4, block: suspend (T) -> Unit) = coroutineScope {
+    val permits = Semaphore(parallel)
+    forEach { item -> launch { permits.withPermit { block(item) } } }
 }

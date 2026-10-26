@@ -45,6 +45,8 @@ import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.LibraryAdd
+import androidx.compose.material.icons.outlined.NotificationsActive
+import androidx.compose.material.icons.outlined.NotificationsNone
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material3.AlertDialog
@@ -62,6 +64,7 @@ import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -216,6 +219,10 @@ class DetailViewModel(
         viewModelScope.launch { library.setRating(key, stars) }
     }
 
+    fun setFollow(follow: Boolean) {
+        viewModelScope.launch { library.setFollowNewEpisodes(key, follow) }
+    }
+
     fun setProgress(progress: EpisodeProgress?) {
         viewModelScope.launch { library.setProgress(key, progress?.season, progress?.episode) }
     }
@@ -262,6 +269,16 @@ fun DetailScreen(
     val collections by vm.collections.collectAsStateWithLifecycle()
     val membership by vm.membership.collectAsStateWithLifecycle()
     var showCollections by remember { mutableStateOf(false) }
+    var askFollow by remember { mutableStateOf(false) }
+
+    // Finishing a series that's still running asks whether to hear about the next episodes.
+    val setStatus: (Status) -> Unit = { status ->
+        vm.setStatus(status)
+        val ongoing = (detail as? Loadable.Loaded)?.value?.ongoing == true
+        if (status == Status.DONE && type == MediaType.SERIES && ongoing && saved?.followNewEpisodes != true) {
+            askFollow = true
+        }
+    }
 
     Scaffold(
         topBar = {
@@ -291,7 +308,8 @@ fun DetailScreen(
                 saved = saved,
                 bottomPadding = padding.calculateBottomPadding(),
                 onRetry = vm::load,
-                onStatus = vm::setStatus,
+                onStatus = setStatus,
+                onFollow = vm::setFollow,
                 onRemove = vm::remove,
                 onRating = vm::setRating,
                 onProgress = vm::setProgress,
@@ -312,6 +330,21 @@ fun DetailScreen(
             onDismiss = { showCollections = false },
         )
     }
+    if (askFollow) {
+        AlertDialog(
+            onDismissRequest = { askFollow = false },
+            icon = { Icon(Icons.Outlined.NotificationsActive, contentDescription = null) },
+            title = { Text("Tell you about new episodes?") },
+            text = {
+                Text(
+                    "This series is still running. When new episodes are announced, Shelf will notify you " +
+                        "and move it back to Watching."
+                )
+            },
+            confirmButton = { TextButton(onClick = { askFollow = false; vm.setFollow(true) }) { Text("Notify me") } },
+            dismissButton = { TextButton(onClick = { askFollow = false }) { Text("No thanks") } },
+        )
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -326,6 +359,7 @@ private fun DetailContent(
     bottomPadding: Dp,
     onRetry: () -> Unit,
     onStatus: (Status) -> Unit,
+    onFollow: (Boolean) -> Unit,
     onRemove: () -> Unit,
     onRating: (Int?) -> Unit,
     onProgress: (EpisodeProgress?) -> Unit,
@@ -514,6 +548,25 @@ private fun DetailContent(
                                         .padding(4.dp),
                                 )
                             }
+                        }
+                    }
+                    if (type == MediaType.SERIES && saved.statusValue == Status.DONE && detail?.ongoing == true) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .padding(top = 4.dp)
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable { onFollow(!saved.followNewEpisodes) },
+                        ) {
+                            Icon(
+                                if (saved.followNewEpisodes) Icons.Outlined.NotificationsActive else Icons.Outlined.NotificationsNone,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Spacer(Modifier.width(12.dp))
+                            Text("Alert me about new episodes", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                            Switch(checked = saved.followNewEpisodes, onCheckedChange = onFollow)
                         }
                     }
                 }

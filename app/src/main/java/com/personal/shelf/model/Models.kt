@@ -85,6 +85,8 @@ data class MediaDetail(
     val links: List<FactLinks> = emptyList(),
     /** A series' seasons (specials left out), for tracking which episode you're on. */
     val seasons: List<SeasonInfo> = emptyList(),
+    /** A series that is still running (more episodes may come), so finishing it can mean "for now". */
+    val ongoing: Boolean = false,
 )
 
 @Serializable
