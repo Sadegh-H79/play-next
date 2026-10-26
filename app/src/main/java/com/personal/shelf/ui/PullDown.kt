@@ -7,6 +7,11 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableFloatState
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
@@ -157,6 +162,15 @@ fun rememberPullDownState(isAtTop: () -> Boolean, onExit: () -> Unit): PullDownS
     state.onExit = onExit
     state.exitDistance = with(density) { (screenHeight + 48).dp.toPx() }
     state.exitThreshold = with(density) { 120.dp.toPx() }
+    // Tell the app frame how far this page has slid, so the tab behind it can show and unblur.
+    val shared = LocalPageDrag.current
+    if (shared != null) {
+        LaunchedEffect(state, shared) {
+            snapshotFlow { state.offset.floatValue }
+                .collect { shared.floatValue = (it / (state.exitDistance * 0.6f)).coerceIn(0f, 1f) }
+        }
+        DisposableEffect(state, shared) { onDispose { shared.floatValue = 0f } }
+    }
     return state
 }
 
@@ -170,3 +184,9 @@ fun Modifier.pullDownPage(state: PullDownState): Modifier = graphicsLayer {
         shadowElevation = 16.dp.toPx()
     }
 }
+
+/**
+ * How far the top page has been dragged towards leaving, 0…1, shared with the app frame so it can show
+ * the tab behind the page (and unblur it as the page slides away). Null outside the app's NavHost.
+ */
+val LocalPageDrag = staticCompositionLocalOf<MutableFloatState?> { null }
