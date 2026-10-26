@@ -14,6 +14,7 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.personal.shelf.model.MediaSummary
 import com.personal.shelf.model.MediaType
+import com.personal.shelf.model.PRIORITY_DEFAULT
 import com.personal.shelf.model.Status
 import kotlinx.coroutines.flow.Flow
 
@@ -39,7 +40,7 @@ data class SavedItem(
     /** Series progress: the last episode watched (season and episode number). Added in version 2. */
     val watchedSeason: Int? = null,
     val watchedEpisode: Int? = null,
-    /** To watch/play priority (see [Priority]); null is Normal. Added in version 3. */
+    /** To watch/play priority, 1–10 (see [PRIORITY_DEFAULT]); null means the default 5. Added in version 3. */
     val priority: Int? = null,
     /** A finished series you asked to hear about when new episodes are announced. Added in version 3. */
     @ColumnInfo(defaultValue = "0") val followNewEpisodes: Boolean = false,
@@ -51,6 +52,9 @@ val SavedItem.mediaType: MediaType
 
 val SavedItem.statusValue: Status
     get() = runCatching { Status.valueOf(status) }.getOrDefault(Status.WANT)
+
+val SavedItem.priorityValue: Int
+    get() = priority ?: PRIORITY_DEFAULT
 
 fun SavedItem.toSummary() = MediaSummary(mediaType, sourceId, title, year, posterUrl, releaseDate)
 
@@ -77,21 +81,11 @@ data class CollectionWithCount(
     val coverUrl: String?,
 )
 
-/**
- * Books were dropped from the app. Rows saved before that stay in the database (and in backups) but
- * every screen reads through these filters, so they never show up.
- */
-private const val SHOWN = "type != 'BOOK'"
-
 @Dao
 interface LibraryDao {
-    @Query("SELECT * FROM items WHERE $SHOWN ORDER BY updatedAt DESC")
+    @Query("SELECT * FROM items ORDER BY updatedAt DESC")
     fun observeAll(): Flow<List<SavedItem>>
 
-    @Query("SELECT * FROM items WHERE $SHOWN ORDER BY updatedAt DESC")
-    suspend fun getShown(): List<SavedItem>
-
-    /** Every row, books included: only for backups. */
     @Query("SELECT * FROM items ORDER BY updatedAt DESC")
     suspend fun getAll(): List<SavedItem>
 
@@ -113,12 +107,12 @@ interface LibraryDao {
     @Query(
         "SELECT c.id AS id, c.name AS name, " +
             "(SELECT COUNT(*) FROM collection_items ci JOIN items i ON i.id = ci.itemId " +
-            "WHERE ci.collectionId = c.id AND i.$SHOWN) AS count, " +
+            "WHERE ci.collectionId = c.id) AS count, " +
             "COALESCE(" +
             "(SELECT i.posterUrl FROM collection_items ci JOIN items i ON i.id = ci.itemId " +
             "WHERE ci.collectionId = c.id AND ci.itemId = c.coverItemId), " +
             "(SELECT i.posterUrl FROM collection_items ci JOIN items i ON i.id = ci.itemId " +
-            "WHERE ci.collectionId = c.id AND i.$SHOWN AND i.posterUrl IS NOT NULL ORDER BY ci.rowid LIMIT 1)" +
+            "WHERE ci.collectionId = c.id AND i.posterUrl IS NOT NULL ORDER BY ci.rowid LIMIT 1)" +
             ") AS coverUrl " +
             "FROM collections c ORDER BY c.createdAt"
     )
@@ -150,7 +144,7 @@ interface LibraryDao {
 
     @Query(
         "SELECT items.* FROM items INNER JOIN collection_items ON items.id = collection_items.itemId " +
-            "WHERE collection_items.collectionId = :id AND items.$SHOWN ORDER BY collection_items.rowid"
+            "WHERE collection_items.collectionId = :id ORDER BY collection_items.rowid"
     )
     fun observeCollectionItems(id: Long): Flow<List<SavedItem>>
 
@@ -169,7 +163,7 @@ interface LibraryDao {
 
 @Database(
     entities = [SavedItem::class, CollectionEntity::class, CollectionItem::class],
-    version = 3,
+    version = 4,
     exportSchema = true,
 )
 abstract class ShelfDatabase : RoomDatabase() {
@@ -196,5 +190,23 @@ val MIGRATION_2_3 = object : Migration(2, 3) {
         db.execSQL("ALTER TABLE `items` ADD COLUMN `priority` INTEGER")
         db.execSQL("ALTER TABLE `items` ADD COLUMN `followNewEpisodes` INTEGER NOT NULL DEFAULT 0")
         db.execSQL("ALTER TABLE `collections` ADD COLUMN `coverItemId` TEXT")
+    }
+}
+
+/**
+ * Version 3 → 4 changes data only, not tables:
+ * - Books were removed from the app, so saved book items and their collection memberships are deleted.
+ * - Priority went from three levels (1 high, 0 normal, -1 low) to 1–10 with 5 as the default (stored
+ *   as null): high becomes 8, low becomes 3.
+ */
+val MIGRATION_3_4 = object : Migration(3, 4) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("DELETE FROM `collection_items` WHERE `itemId` IN (SELECT `id` FROM `items` WHERE `type` = 'BOOK')")
+        db.execSQL("UPDATE `collections` SET `coverItemId` = NULL WHERE `coverItemId` LIKE 'BOOK:%'")
+        db.execSQL("DELETE FROM `items` WHERE `type` = 'BOOK'")
+        db.execSQL(
+            "UPDATE `items` SET `priority` = CASE `priority` WHEN 1 THEN 8 WHEN -1 THEN 3 ELSE NULL END " +
+                "WHERE `priority` IS NOT NULL"
+        )
     }
 }

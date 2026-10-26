@@ -27,7 +27,6 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Search
@@ -67,10 +66,13 @@ import com.personal.shelf.data.BackupRepository
 import com.personal.shelf.data.LibraryRepository
 import com.personal.shelf.data.local.SavedItem
 import com.personal.shelf.data.local.mediaType
+import com.personal.shelf.data.local.priorityValue
 import com.personal.shelf.data.local.statusValue
 import com.personal.shelf.model.EpisodeProgress
 import com.personal.shelf.model.MediaType
-import com.personal.shelf.model.Priority
+import com.personal.shelf.model.PRIORITY_DEFAULT
+import com.personal.shelf.ui.PriorityBadge
+import com.personal.shelf.ui.PriorityPicker
 import com.personal.shelf.model.Status
 import com.personal.shelf.model.UpcomingItem
 import com.personal.shelf.model.countdown
@@ -119,7 +121,7 @@ class LibraryViewModel(
             status = s,
             // The to watch/play list is in priority order (the list is already newest first,
             // and the sort is stable, so within a priority the newest stays first).
-            items = if (s == Status.WANT) shown.sortedByDescending { it.priority ?: 0 } else shown,
+            items = if (s == Status.WANT) shown.sortedByDescending { it.priorityValue } else shown,
             counts = inStatus.groupingBy<SavedItem, MediaType?> { it.mediaType }.eachCount() + (null to inStatus.size),
             upNext = upcomingFrom(all),
             isEmpty = all.isEmpty(),
@@ -132,7 +134,7 @@ class LibraryViewModel(
     fun setStatus(value: Status) { status.value = value }
 
     fun changeStatus(item: SavedItem, value: Status) = viewModelScope.launch { library.setStatus(item.id, value) }
-    fun setPriority(item: SavedItem, value: Priority) = viewModelScope.launch { library.setPriority(item.id, value.value) }
+    fun setPriority(item: SavedItem, value: Int) = viewModelScope.launch { library.setPriority(item.id, value) }
     fun remove(item: SavedItem) = viewModelScope.launch { library.remove(item.id) }
 
     /** One-off messages for the snackbar (backup results). */
@@ -304,14 +306,14 @@ private fun LibraryCard(
     item: SavedItem,
     onOpen: () -> Unit,
     onStatus: (Status) -> Unit,
-    onPriority: (Priority) -> Unit,
+    onPriority: (Int) -> Unit,
     onRemove: () -> Unit,
 ) {
     var menu by remember { mutableStateOf(false) }
     val wanted = item.statusValue == Status.WANT
-    val priority = Priority.of(item.priority)
+    val priority = item.priorityValue
     Box {
-        if (wanted && priority != Priority.NORMAL) PriorityBadge(priority, Modifier.align(Alignment.TopStart).zIndex(1f))
+        if (wanted && priority != PRIORITY_DEFAULT) PriorityBadge(priority, Modifier.align(Alignment.TopStart).zIndex(1f))
         PosterCard(
             title = item.title,
             subtitle = listOfNotNull(
@@ -327,13 +329,11 @@ private fun LibraryCard(
         )
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
             if (wanted) {
-                Priority.entries.forEach { p ->
-                    DropdownMenuItem(
-                        text = { Text("${p.label} priority") },
-                        trailingIcon = { if (p == priority) Icon(Icons.Outlined.Check, contentDescription = "Current") },
-                        onClick = { menu = false; onPriority(p) },
-                    )
-                }
+                PriorityPicker(
+                    value = priority,
+                    onSet = { menu = false; onPriority(it) },
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                )
                 HorizontalDivider()
             }
             Status.entries.filter { it != item.statusValue }.forEach { s ->
@@ -349,24 +349,6 @@ private fun LibraryCard(
             )
         }
     }
-}
-
-/** A small "High" / "Low" tag on the poster's corner (Normal has none). */
-@Composable
-fun PriorityBadge(priority: Priority, modifier: Modifier = Modifier) {
-    val high = priority == Priority.HIGH
-    Text(
-        text = priority.label,
-        style = MaterialTheme.typography.labelSmall,
-        color = if (high) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
-        modifier = modifier
-            .padding(6.dp)
-            .background(
-                if (high) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
-                RoundedCornerShape(6.dp),
-            )
-            .padding(horizontal = 6.dp, vertical = 2.dp),
-    )
 }
 
 @Composable

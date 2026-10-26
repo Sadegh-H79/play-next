@@ -113,6 +113,7 @@ import com.personal.shelf.data.LibraryRepository
 import com.personal.shelf.data.MediaRepository
 import com.personal.shelf.data.local.CollectionWithCount
 import com.personal.shelf.data.local.SavedItem
+import com.personal.shelf.data.local.priorityValue
 import com.personal.shelf.data.local.statusValue
 import com.personal.shelf.data.local.toSummary
 import com.personal.shelf.model.EpisodeProgress
@@ -123,7 +124,7 @@ import com.personal.shelf.model.MediaSummary
 import com.personal.shelf.model.MediaType
 import com.personal.shelf.model.PersonRef
 import com.personal.shelf.model.PersonSource
-import com.personal.shelf.model.Priority
+import com.personal.shelf.ui.PriorityPicker
 import com.personal.shelf.model.ReleaseInfo
 import com.personal.shelf.model.SeasonInfo
 import com.personal.shelf.model.Status
@@ -220,8 +221,8 @@ class DetailViewModel(
         viewModelScope.launch { library.setRating(key, stars) }
     }
 
-    fun setPriority(priority: Priority) {
-        viewModelScope.launch { library.setPriority(key, priority.value) }
+    fun setPriority(priority: Int) {
+        viewModelScope.launch { library.setPriority(key, priority) }
     }
 
     fun setFollow(follow: Boolean) {
@@ -366,7 +367,7 @@ private fun DetailContent(
     onRetry: () -> Unit,
     onStatus: (Status) -> Unit,
     onFollow: (Boolean) -> Unit,
-    onPriority: (Priority) -> Unit,
+    onPriority: (Int) -> Unit,
     onRemove: () -> Unit,
     onRating: (Int?) -> Unit,
     onProgress: (EpisodeProgress?) -> Unit,
@@ -535,21 +536,11 @@ private fun DetailContent(
                         }
                     }
                     if (saved.statusValue == Status.WANT) {
-                        val current = Priority.of(saved.priority)
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.padding(top = 8.dp),
-                        ) {
-                            Text("Priority", style = MaterialTheme.typography.labelLarge)
-                            Priority.entries.forEach { p ->
-                                FilterChip(
-                                    selected = p == current,
-                                    onClick = { onPriority(p) },
-                                    label = { Text(p.label) },
-                                )
-                            }
-                        }
+                        PriorityPicker(
+                            value = saved.priorityValue,
+                            onSet = onPriority,
+                            modifier = Modifier.padding(top = 10.dp),
+                        )
                     }
                     // You can rate something you're partway through as well as something finished.
                     if (saved.statusValue != Status.WANT) {

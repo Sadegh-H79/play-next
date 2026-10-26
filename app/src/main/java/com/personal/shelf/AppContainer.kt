@@ -10,6 +10,7 @@ import com.personal.shelf.data.Recommender
 import com.personal.shelf.data.ViewPrefs
 import com.personal.shelf.data.local.MIGRATION_1_2
 import com.personal.shelf.data.local.MIGRATION_2_3
+import com.personal.shelf.data.local.MIGRATION_3_4
 import com.personal.shelf.data.local.ShelfDatabase
 import com.personal.shelf.data.remote.IgdbApi
 import com.personal.shelf.data.remote.IgdbClient
@@ -77,7 +78,7 @@ class AppContainer(context: Context) {
 
     // Every schema change gets a real migration so the library on the phone is never wiped.
     private val database = Room.databaseBuilder(appContext, ShelfDatabase::class.java, "shelf.db")
-        .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+        .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
         .build()
 
     val cache = DiskCache(File(appContext.cacheDir, "api"), json)

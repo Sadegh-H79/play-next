@@ -102,7 +102,8 @@ class BackupRepository(
         var updated = 0
         var collectionsAdded = 0
         database.withTransaction {
-            backup.items.filter { it.id.isNotBlank() }.forEach { incoming ->
+            // Books were removed from the app, so book items in older backups are skipped.
+            backup.items.filter { it.id.isNotBlank() && it.type != "BOOK" }.forEach { incoming ->
                 val existing = dao.get(incoming.id)
                 when {
                     existing == null -> { dao.upsert(incoming.toSaved()); added++ }
@@ -162,5 +163,5 @@ private fun SavedItem.toBackup() = BackupItem(
 private fun BackupItem.toSaved() = SavedItem(
     id, type, sourceId, title, year, posterUrl, releaseDate, status, rating,
     addedAt, updatedAt, nextEpisodeDate, nextEpisodeLabel, notifiedFor,
-    watchedSeason, watchedEpisode, priority, followNewEpisodes,
+    watchedSeason, watchedEpisode, priority?.takeIf { it in 1..10 && it != 5 }, followNewEpisodes,
 )

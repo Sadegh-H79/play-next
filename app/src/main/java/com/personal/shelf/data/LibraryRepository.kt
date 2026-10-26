@@ -8,6 +8,9 @@ import com.personal.shelf.data.local.CollectionWithCount
 import com.personal.shelf.data.local.LibraryDao
 import com.personal.shelf.data.local.SavedItem
 import com.personal.shelf.model.MediaSummary
+import com.personal.shelf.model.PRIORITY_DEFAULT
+import com.personal.shelf.model.PRIORITY_MAX
+import com.personal.shelf.model.PRIORITY_MIN
 import com.personal.shelf.model.ReleaseInfo
 import com.personal.shelf.model.Status
 import com.personal.shelf.widget.NextUpWidget
@@ -36,7 +39,7 @@ class LibraryRepository(
     fun observeCollection(id: Long): Flow<CollectionEntity?> = dao.observeCollection(id)
     fun observeCollectionItems(id: Long): Flow<List<SavedItem>> = dao.observeCollectionItems(id)
 
-    suspend fun allOnce(): List<SavedItem> = dao.getShown()
+    suspend fun allOnce(): List<SavedItem> = dao.getAll()
 
     suspend fun save(summary: MediaSummary, status: Status, release: ReleaseInfo? = null) {
         val existing = dao.get(summary.key)
@@ -66,8 +69,10 @@ class LibraryRepository(
         refreshWidget()
     }
 
-    suspend fun setPriority(id: String, priority: Int?) {
-        dao.get(id)?.let { dao.upsert(it.copy(priority = priority?.takeIf { p -> p != 0 })) }
+    /** Sets a to watch/play priority (1–10); the default 5 is stored as null. */
+    suspend fun setPriority(id: String, priority: Int) {
+        val value = priority.coerceIn(PRIORITY_MIN, PRIORITY_MAX).takeIf { it != PRIORITY_DEFAULT }
+        dao.get(id)?.let { dao.upsert(it.copy(priority = value)) }
     }
 
     /** Whether a finished series should come back to Watching when new episodes are announced. */

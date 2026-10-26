@@ -179,13 +179,7 @@ fun countdown(date: LocalDate, today: LocalDate = LocalDate.now()): String {
     }
 }
 
-/** How soon you want to get to something on your To watch/play list. Stored as [value] (null = Normal). */
-enum class Priority(val value: Int, val label: String) {
-    HIGH(1, "High"),
-    NORMAL(0, "Normal"),
-    LOW(-1, "Low");
-
-    companion object {
-        fun of(value: Int?): Priority = entries.firstOrNull { it.value == (value ?: 0) } ?: NORMAL
-    }
-}
+/** To watch/play priority runs from 1 (lowest) to 10 (highest). Untouched titles are 5, stored as null. */
+const val PRIORITY_MIN = 1
+const val PRIORITY_MAX = 10
+const val PRIORITY_DEFAULT = 5
