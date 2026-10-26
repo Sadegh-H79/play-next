@@ -279,8 +279,8 @@ class MediaRepository(
             facts = listOfNotNull(
                 g.firstReleaseDate?.let { formatDate(epochToIso(it)) }?.let { "Release" to it },
             ),
-            // Shown as logos on the page; names stay for screen readers and logo-less platforms.
-            platforms = g.platforms.map { PlatformRef(it.abbreviation ?: it.name.orEmpty(), it.name, igdbLogo(it.platformLogo?.imageId)) },
+            // Shown on the page as a family icon (PlayStation, Xbox...) with a short name.
+            platforms = g.platforms.map { PlatformRef(it.abbreviation ?: it.name.orEmpty(), it.name) },
             trailerUrl = g.videos.firstOrNull()?.videoId?.let { "https://www.youtube.com/watch?v=$it" },
             webUrl = g.url,
             webLabel = "IGDB",

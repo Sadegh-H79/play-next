@@ -186,6 +186,6 @@ const val PRIORITY_MIN = 1
 const val PRIORITY_MAX = 10
 const val PRIORITY_DEFAULT = 5
 
-/** A game platform: a short [label] ("PS5"), its full [name] if known, and its logo. */
+/** A game platform: IGDB's short [label] ("PS5", "XONE") and its full [name] ("Xbox One"). */
 @Serializable
-data class PlatformRef(val label: String, val name: String? = null, val logoUrl: String? = null)
+data class PlatformRef(val label: String, val name: String? = null)

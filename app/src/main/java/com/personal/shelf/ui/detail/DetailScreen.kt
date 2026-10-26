@@ -105,6 +105,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -118,6 +119,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import com.personal.shelf.R
 import com.personal.shelf.data.LibraryRepository
 import com.personal.shelf.data.MediaRepository
 import com.personal.shelf.data.local.CollectionWithCount
@@ -1007,8 +1009,9 @@ private fun FactRow(label: String, value: @Composable () -> Unit) {
 }
 
 /**
- * A game's platforms as logos on small light tiles (IGDB's logos are made for light backgrounds).
- * A platform without a logo shows its short name instead.
+ * A game's platforms as small chips: the family's icon (PlayStation, Xbox, Switch, Windows, Apple,
+ * Android, Linux) and a short name, so "PS5" and "PS4" share the PlayStation mark. Platforms outside
+ * those families show just their name.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -1018,28 +1021,56 @@ private fun PlatformLogos(platforms: List<PlatformRef>) {
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         platforms.forEach { platform ->
-            Box(
-                contentAlignment = Alignment.Center,
+            val (icon, label) = platformChip(platform)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
-                    .height(30.dp)
-                    .widthIn(min = 30.dp)
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(if (platform.logoUrl != null) Color.White.copy(alpha = 0.92f) else MaterialTheme.colorScheme.surfaceVariant)
-                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .padding(horizontal = 8.dp, vertical = 5.dp),
             ) {
-                if (platform.logoUrl != null) {
-                    AsyncImage(
-                        model = platform.logoUrl,
-                        contentDescription = platform.name ?: platform.label,
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier.height(22.dp).widthIn(max = 64.dp),
+                if (icon != null) {
+                    Icon(
+                        painter = painterResource(icon),
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(15.dp),
                     )
-                } else {
-                    Text(platform.label, style = MaterialTheme.typography.labelMedium)
+                    Spacer(Modifier.width(5.dp))
                 }
+                Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1)
             }
         }
     }
+}
+
+/** The family icon (if it has one) and the short name to show for a platform. */
+private fun platformChip(platform: PlatformRef): Pair<Int?, String> {
+    val name = (platform.name ?: platform.label).lowercase()
+    return when {
+        name.startsWith("playstation") -> R.drawable.ic_platform_playstation to playStationLabel(name, platform.label)
+        name.startsWith("xbox") -> R.drawable.ic_platform_xbox to when {
+            "series" in name -> "Series X|S"
+            "one" in name -> "One"
+            "360" in name -> "360"
+            else -> "Xbox"
+        }
+        name.startsWith("nintendo switch") -> R.drawable.ic_platform_nintendoswitch to
+            (if ("2" in name) "Switch 2" else "Switch")
+        "windows" in name || name == "pc" -> R.drawable.ic_platform_windows to "PC"
+        name == "mac" || name.startsWith("macos") -> R.drawable.ic_platform_apple to "Mac"
+        name == "ios" || name.startsWith("ipad") -> R.drawable.ic_platform_apple to "iOS"
+        name.startsWith("android") -> R.drawable.ic_platform_android to "Android"
+        name.startsWith("linux") -> R.drawable.ic_platform_linux to "Linux"
+        else -> null to platform.label
+    }
+}
+
+private fun playStationLabel(name: String, abbreviation: String): String = when {
+    "portable" in name -> "PSP"
+    "vita" in name -> "Vita"
+    "vr" in name -> abbreviation
+    else -> name.firstOrNull { it.isDigit() }?.let { "PS$it" } ?: "PS1"
 }
 
 /** A developer or publisher: its logo (when IGDB has one) and name, opening the company's page. */
