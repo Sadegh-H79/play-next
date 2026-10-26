@@ -7,6 +7,7 @@ import com.personal.shelf.data.DiskCache
 import com.personal.shelf.data.LibraryRepository
 import com.personal.shelf.data.MediaRepository
 import com.personal.shelf.data.Recommender
+import com.personal.shelf.data.ViewPrefs
 import com.personal.shelf.data.local.MIGRATION_1_2
 import com.personal.shelf.data.local.MIGRATION_2_3
 import com.personal.shelf.data.local.ShelfDatabase
@@ -82,6 +83,7 @@ class AppContainer(context: Context) {
     val media = MediaRepository(tmdb, igdb, cache)
     val backup = BackupRepository(database, library, appContext)
     val recommender = Recommender(library, media, cache)
+    val viewPrefs = ViewPrefs(appContext)
 }
 
 /** Saves the Twitch token in the app's private settings file (only this app can read it). */
