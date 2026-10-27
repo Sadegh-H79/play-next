@@ -63,6 +63,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalIconButton
@@ -76,6 +78,7 @@ import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SelectableDates
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
@@ -85,6 +88,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.FloatState
 import androidx.compose.runtime.State
@@ -138,6 +142,7 @@ import com.personal.shelf.data.local.priorityValue
 import com.personal.shelf.data.local.statusValue
 import com.personal.shelf.data.local.toSummary
 import com.personal.shelf.model.EpisodeProgress
+import com.personal.shelf.model.ExternalRating
 import com.personal.shelf.model.Loadable
 import com.personal.shelf.model.MediaDetail
 import com.personal.shelf.model.MediaExtras
@@ -174,7 +179,12 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.text.NumberFormat
+import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneId
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
 import kotlin.math.roundToInt
 
 class DetailViewModel(
@@ -244,6 +254,10 @@ class DetailViewModel(
 
     fun setRating(stars: Int?) {
         viewModelScope.launch { library.setRating(key, stars) }
+    }
+
+    fun setCompletedAt(millis: Long) {
+        viewModelScope.launch { library.setCompletedAt(key, millis) }
     }
 
     fun setPriority(priority: Int) {
@@ -360,6 +374,7 @@ fun DetailScreen(
                     onPriority = vm::setPriority,
                     onRemove = vm::remove,
                     onRating = vm::setRating,
+                    onCompletedAt = vm::setCompletedAt,
                     onProgress = vm::setProgress,
                     onCollections = { showCollections = true },
                     listState = listState,
@@ -414,6 +429,7 @@ private fun DetailContent(
     onPriority: (Int) -> Unit,
     onRemove: () -> Unit,
     onRating: (Int?) -> Unit,
+    onCompletedAt: (Long) -> Unit,
     onProgress: (EpisodeProgress?) -> Unit,
     onCollections: () -> Unit,
     listState: LazyListState,
@@ -534,7 +550,17 @@ private fun DetailContent(
                                     modifier = Modifier.size(20.dp),
                                 )
                                 Spacer(Modifier.width(8.dp))
-                                Text("In your library", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                                Text(
+                                    "In your library",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                // Priority sits up here (to watch/play only) instead of taking a row of its own.
+                                if (saved.statusValue == Status.WANT) {
+                                    PriorityPicker(value = saved.priorityValue, onSet = onPriority)
+                                }
                                 IconButton(onClick = onRemove) {
                                     Icon(Icons.Outlined.Delete, contentDescription = "Remove from library")
                                 }
@@ -549,13 +575,6 @@ private fun DetailContent(
                                         colors = SegmentedButtonDefaults.colors(inactiveContainerColor = Color.Transparent),
                                     ) { Text(s.labelFor(type), maxLines = 1) }
                                 }
-                            }
-                            if (saved.statusValue == Status.WANT) {
-                                PriorityPicker(
-                                    value = saved.priorityValue,
-                                    onSet = onPriority,
-                                    modifier = Modifier.padding(top = 12.dp),
-                                )
                             }
                             // You can rate something you're partway through as well as something finished.
                             if (saved.statusValue != Status.WANT) {
@@ -579,6 +598,9 @@ private fun DetailContent(
                                         )
                                     }
                                 }
+                            }
+                            if (saved.statusValue == Status.DONE) {
+                                FinishedOn(saved.completedAt ?: saved.updatedAt, onCompletedAt)
                             }
                             if (type == MediaType.SERIES && saved.statusValue == Status.DONE && detail?.ongoing == true) {
                                 Row(
@@ -657,6 +679,12 @@ private fun DetailContent(
                     }
                 }
             }
+        }
+
+        // Other sites' scores (IMDb, Rotten Tomatoes, Metacritic), when OMDb is set up.
+        val ratings = loadedExtras?.ratings.orEmpty()
+        if (ratings.isNotEmpty()) {
+            item(key = "ratings") { RatingCards(ratings, onOpen = ::openUrl) }
         }
 
         if (detail == null) {
@@ -1056,6 +1084,110 @@ private fun EpisodePicker(
             { TextButton(onClick = onClear) { Text("Clear") } }
         } else null,
     )
+}
+
+/**
+ * Each site's score in its own Material 3 outlined card, side by side: the number big, the site under it.
+ * IMDb's card opens the title on IMDb.
+ */
+@Composable
+private fun RatingCards(ratings: List<ExternalRating>, onOpen: (String) -> Unit) {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+    ) {
+        ratings.forEach { rating ->
+            OutlinedCard(
+                shape = MaterialTheme.shapes.large,
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(MaterialTheme.shapes.large)
+                    .clickable(enabled = rating.url != null) { rating.url?.let(onOpen) },
+            ) {
+                Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                    Text(
+                        text = when (rating.source) {
+                            "IMDb" -> "${rating.value}/10"
+                            "Metacritic" -> "${rating.value}/100"
+                            else -> rating.value
+                        },
+                        style = MaterialTheme.typography.titleLarge,
+                        color = ratingTint(rating),
+                        maxLines = 1,
+                    )
+                    Text(
+                        text = rating.source,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** The same green / yellow / red as Shelf's own rating, read off each site's scale. */
+@Composable
+private fun ratingTint(rating: ExternalRating): Color {
+    val outOfTen = when (rating.source) {
+        "IMDb" -> rating.value.toDoubleOrNull()
+        "Rotten Tomatoes" -> rating.value.removeSuffix("%").toDoubleOrNull()?.div(10)
+        "Metacritic" -> rating.value.toDoubleOrNull()?.div(10)
+        else -> null
+    }
+    return outOfTen?.let { ratingColor(it) } ?: MaterialTheme.colorScheme.onSurface
+}
+
+/** "Finished · 12 Oct 2026", tap to pick the real date (Material 3 date picker). */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun FinishedOn(millis: Long, onPick: (Long) -> Unit) {
+    var picking by remember { mutableStateOf(false) }
+    val zone = ZoneId.systemDefault()
+    val date = Instant.ofEpochMilli(millis).atZone(zone).toLocalDate()
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .padding(top = 4.dp, end = 8.dp)
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .clickable { picking = true }
+            .padding(vertical = 8.dp),
+    ) {
+        Icon(Icons.Outlined.Event, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.width(12.dp))
+        Text("Finished", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+        Text(
+            date.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM)),
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.primary,
+        )
+    }
+    if (picking) {
+        // The picker works in UTC midnights; the chosen day is stored as noon local time, so it never
+        // slips to the day before or after in the history.
+        val state = rememberDatePickerState(
+            initialSelectedDateMillis = date.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli(),
+            selectableDates = object : SelectableDates {
+                override fun isSelectableDate(utcTimeMillis: Long) = utcTimeMillis <= System.currentTimeMillis()
+            },
+        )
+        DatePickerDialog(
+            onDismissRequest = { picking = false },
+            confirmButton = {
+                TextButton(onClick = {
+                    state.selectedDateMillis?.let { utc ->
+                        val day = Instant.ofEpochMilli(utc).atZone(ZoneOffset.UTC).toLocalDate()
+                        onPick(day.atTime(12, 0).atZone(zone).toInstant().toEpochMilli())
+                    }
+                    picking = false
+                }) { Text("Save") }
+            },
+            dismissButton = { TextButton(onClick = { picking = false }) { Text("Cancel") } },
+        ) { DatePicker(state = state, title = { Text("When did you finish it?", modifier = Modifier.padding(start = 24.dp, top = 16.dp)) }) }
+    }
 }
 
 @Composable

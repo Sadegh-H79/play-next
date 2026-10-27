@@ -136,6 +136,18 @@ data class MediaExtras(
     val relatedTitle: String = "",
     /** Facts that need another request (e.g. a game's time to beat), shown after the main ones. */
     val extraFacts: List<Pair<String, String>> = emptyList(),
+    /** Scores from other sites (IMDb, Rotten Tomatoes, Metacritic); empty without an OMDb key. */
+    val ratings: List<ExternalRating> = emptyList(),
+)
+
+/** One site's score for a title, as that site writes it ("8.8", "87%", "74"). */
+@Serializable
+data class ExternalRating(
+    val source: String,
+    val value: String,
+    /** How many votes, when the site says ("2,512,345"). */
+    val votes: String? = null,
+    val url: String? = null,
 )
 
 @Serializable

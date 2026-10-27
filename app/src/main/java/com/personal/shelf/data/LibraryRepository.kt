@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.glance.appwidget.updateAll
 import com.personal.shelf.data.local.CollectionEntity
 import com.personal.shelf.data.local.CollectionItem
+import com.personal.shelf.data.local.CollectionMember
+import com.personal.shelf.data.local.CollectionSection
 import com.personal.shelf.data.local.CollectionWithCount
 import com.personal.shelf.data.local.LibraryDao
 import com.personal.shelf.data.local.SavedItem
@@ -38,6 +40,8 @@ class LibraryRepository(
     fun observeMembership(id: String): Flow<List<Long>> = dao.observeMembership(id)
     fun observeCollection(id: Long): Flow<CollectionEntity?> = dao.observeCollection(id)
     fun observeCollectionItems(id: Long): Flow<List<SavedItem>> = dao.observeCollectionItems(id)
+    fun observeCollectionMembers(id: Long): Flow<List<CollectionMember>> = dao.observeCollectionMembers(id)
+    fun observeSections(collectionId: Long): Flow<List<CollectionSection>> = dao.observeSections(collectionId)
 
     suspend fun allOnce(): List<SavedItem> = dao.getAll()
 
@@ -55,6 +59,7 @@ class LibraryRepository(
                 releaseDate = release?.releaseDate ?: summary.releaseDate ?: existing?.releaseDate,
                 status = status.name,
                 rating = existing?.rating,
+                completedAt = completedAtFor(existing, status, now),
                 addedAt = existing?.addedAt ?: now,
                 updatedAt = now,
                 nextEpisodeDate = release?.nextEpisodeDate ?: existing?.nextEpisodeDate,
@@ -67,6 +72,17 @@ class LibraryRepository(
             )
         )
         refreshWidget()
+    }
+
+    /** Finishing something stamps today's date; it's kept if you move it back (say, for a rewatch). */
+    private fun completedAtFor(existing: SavedItem?, status: Status, now: Long): Long? = when {
+        status == Status.DONE && existing?.status != Status.DONE.name -> now
+        else -> existing?.completedAt
+    }
+
+    /** Changes when you finished something (the date shown in the history). */
+    suspend fun setCompletedAt(id: String, millis: Long) {
+        dao.get(id)?.let { dao.upsert(it.copy(completedAt = millis)) }
     }
 
     /** Sets a to watch/play priority (1–10); the default 5 is stored as null. */
@@ -94,7 +110,10 @@ class LibraryRepository(
     }
 
     suspend fun setStatus(id: String, status: Status) {
-        dao.get(id)?.let { dao.upsert(it.copy(status = status.name, updatedAt = System.currentTimeMillis())) }
+        dao.get(id)?.let {
+            val now = System.currentTimeMillis()
+            dao.upsert(it.copy(status = status.name, updatedAt = now, completedAt = completedAtFor(it, status, now)))
+        }
         refreshWidget()
     }
 
@@ -135,8 +154,25 @@ class LibraryRepository(
 
     suspend fun deleteCollection(id: Long) {
         dao.clearCollection(id)
+        dao.deleteSectionsOf(id)
         dao.deleteCollection(id)
     }
+
+    // ---- Sections inside a collection ----
+
+    suspend fun createSection(collectionId: Long, name: String): Long =
+        dao.insertSection(CollectionSection(collectionId = collectionId, name = name.trim(), position = dao.nextSectionPosition(collectionId)))
+
+    suspend fun renameSection(id: Long, name: String) = dao.renameSection(id, name.trim())
+
+    /** Removes the section; its titles stay in the collection without a section. */
+    suspend fun deleteSection(id: Long) {
+        dao.clearSection(id)
+        dao.deleteSection(id)
+    }
+
+    suspend fun setItemSection(collectionId: Long, itemId: String, sectionId: Long?) =
+        dao.setItemSection(collectionId, itemId, sectionId)
 
     suspend fun addToCollection(collectionId: Long, itemId: String) =
         dao.addToCollection(CollectionItem(collectionId, itemId))

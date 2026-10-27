@@ -160,7 +160,13 @@ data class TmdbDetail(
     val videos: TmdbVideos? = null,
     val credits: TmdbCredits? = null,
     val recommendations: TmdbPage<TmdbItem>? = null,
+    /** Movies carry their IMDb id directly; series only through external_ids. */
+    @SerialName("imdb_id") val imdbId: String? = null,
+    @SerialName("external_ids") val externalIds: TmdbExternalIds? = null,
 )
+
+@Serializable
+data class TmdbExternalIds(@SerialName("imdb_id") val imdbId: String? = null)
 
 @Serializable
 data class TmdbPerson(

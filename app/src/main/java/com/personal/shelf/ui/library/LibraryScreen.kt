@@ -31,7 +31,9 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Sort
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Flag
 import androidx.compose.material.icons.outlined.MoreHoriz
@@ -114,10 +116,33 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.time.Instant
 import java.time.LocalDate
+import java.time.YearMonth
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
-/** One status section of the library (Watching, To watch, Watched), already filtered by type. */
-data class LibrarySection(val status: Status, val items: List<SavedItem>)
+/** One status section of the library (Watching, To watch, Watched), already filtered by type and sorted. */
+data class LibrarySection(
+    val status: Status,
+    val items: List<SavedItem>,
+    /** The history: finished titles by the month you finished them (Watched, with the Smart order). */
+    val months: List<MonthGroup>? = null,
+)
+
+data class MonthGroup(val label: String, val items: List<SavedItem>)
+
+/** How the library's sections are ordered. */
+enum class LibrarySort(val label: String) {
+    /** To watch by priority, Watching by last change, Watched as a month-by-month history. */
+    SMART("Smart"),
+    UPDATED("Recently changed"),
+    ADDED("Date added"),
+    RELEASE("Release date"),
+    TITLE("Title"),
+    RATING("Your rating"),
+}
 
 data class LibraryState(
     val type: MediaType? = null,
@@ -125,6 +150,7 @@ data class LibraryState(
     val sections: List<LibrarySection> = emptyList(),
     /** Section names (Status.name) folded away. */
     val folded: Set<String> = emptySet(),
+    val sort: LibrarySort = LibrarySort.SMART,
     val counts: Map<MediaType?, Int> = emptyMap(),
     val upNext: List<UpcomingItem> = emptyList(),
     val isEmpty: Boolean = true,
@@ -139,18 +165,24 @@ class LibraryViewModel(
 ) : ViewModel() {
     private val type = MutableStateFlow<MediaType?>(null)
 
-    val state = combine(library.items, type, prefs.foldedSections) { all, t, folded ->
+    private val sort = prefs.choice(ViewPrefs.LIBRARY_SORT, LibrarySort.SMART, LibrarySort::valueOf)
+
+    val state = combine(library.items, type, prefs.foldedSections, sort) { all, t, folded, order ->
         val shown = all.filter { t == null || it.mediaType == t }
         LibraryState(
             type = t,
             sections = SECTION_ORDER.mapNotNull { s ->
                 val inStatus = shown.filter { it.statusValue == s }
-                // The to watch/play list is in priority order (the list is already newest first,
-                // and the sort is stable, so within a priority the newest stays first).
-                val ordered = if (s == Status.WANT) inStatus.sortedByDescending { it.priorityValue } else inStatus
-                ordered.takeIf { it.isNotEmpty() }?.let { LibrarySection(s, it) }
+                if (inStatus.isEmpty()) return@mapNotNull null
+                val ordered = sorted(inStatus, s, order)
+                LibrarySection(
+                    status = s,
+                    items = ordered,
+                    months = if (s == Status.DONE && order == LibrarySort.SMART) byMonth(ordered) else null,
+                )
             },
             folded = folded,
+            sort = order,
             counts = all.groupingBy<SavedItem, MediaType?> { it.mediaType }.eachCount() + (null to all.size),
             upNext = upcomingFrom(shown),
             isEmpty = all.isEmpty(),
@@ -160,6 +192,7 @@ class LibraryViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), LibraryState())
 
     fun setType(value: MediaType?) { type.value = value }
+    fun setSort(value: LibrarySort) = prefs.setChoice(ViewPrefs.LIBRARY_SORT, value)
     fun toggleFolded(status: Status) = prefs.setFolded(status.name, status.name !in state.value.folded)
 
     fun changeStatus(item: SavedItem, value: Status) = viewModelScope.launch { library.setStatus(item.id, value) }
@@ -225,6 +258,7 @@ fun LibraryScreen(
         uri?.let { vm.import(it) }
     }
     var menu by remember { mutableStateOf(false) }
+    var sortMenu by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val grid = rememberLazyGridState()
@@ -235,6 +269,18 @@ fun LibraryScreen(
             LargeTitleBar(
                 title = "Library",
                 actions = {
+                    Box {
+                        CircleIconButton(Icons.AutoMirrored.Outlined.Sort, contentDescription = "Sort", onClick = { sortMenu = true })
+                        DropdownMenu(expanded = sortMenu, onDismissRequest = { sortMenu = false }) {
+                            LibrarySort.entries.forEach { option ->
+                                DropdownMenuItem(
+                                    text = { Text(option.label) },
+                                    trailingIcon = { if (option == state.sort) Icon(Icons.Outlined.Check, contentDescription = "Selected") },
+                                    onClick = { sortMenu = false; vm.setSort(option) },
+                                )
+                            }
+                        }
+                    }
                     CircleIconButton(Icons.Outlined.Search, contentDescription = "Search", onClick = onSearch)
                     Box {
                         CircleIconButton(Icons.Outlined.MoreHoriz, contentDescription = "More", onClick = { menu = true })
@@ -335,14 +381,27 @@ fun LibraryScreen(
                         )
                     }
                     if (!folded) {
-                        items(section.items, key = { it.id }) { item ->
-                            LibraryCard(
-                                item = item,
-                                onOpen = { onOpen(item.mediaType, item.sourceId) },
-                                onStatus = { vm.changeStatus(item, it) },
-                                onPriority = { vm.setPriority(item, it) },
-                                onRemove = { vm.remove(item) },
-                            )
+                        val groups = section.months ?: listOf(MonthGroup("", section.items))
+                        groups.forEach { group ->
+                            if (group.label.isNotEmpty()) {
+                                item(key = "m-${section.status}-${group.label}", span = { GridItemSpan(maxLineSpan) }) {
+                                    Text(
+                                        text = group.label.uppercase(),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(top = 6.dp),
+                                    )
+                                }
+                            }
+                            items(group.items, key = { it.id }) { item ->
+                                LibraryCard(
+                                    item = item,
+                                    onOpen = { onOpen(item.mediaType, item.sourceId) },
+                                    onStatus = { vm.changeStatus(item, it) },
+                                    onPriority = { vm.setPriority(item, it) },
+                                    onRemove = { vm.remove(item) },
+                                )
+                            }
                         }
                     }
                 }
@@ -361,6 +420,34 @@ private const val FILTERS_KEY = "filters"
 
 /** In Sequel's order: what you're on now, what's next, what's done. */
 private val SECTION_ORDER = listOf(Status.IN_PROGRESS, Status.WANT, Status.DONE)
+
+/** When you finished it; titles finished before Shelf kept dates fall back to their last change. */
+private val SavedItem.finishedAt: Long get() = completedAt ?: updatedAt
+
+/** The library arrives most recently changed first; every sort here is stable, so that breaks ties. */
+private fun sorted(items: List<SavedItem>, status: Status, order: LibrarySort): List<SavedItem> = when (order) {
+    LibrarySort.SMART -> when (status) {
+        Status.WANT -> items.sortedByDescending { it.priorityValue }
+        Status.IN_PROGRESS -> items
+        Status.DONE -> items.sortedByDescending { it.finishedAt }
+    }
+    LibrarySort.UPDATED -> items
+    LibrarySort.ADDED -> items.sortedByDescending { it.addedAt }
+    // Dates are "YYYY-MM-DD", so they sort as text; titles with no date go last.
+    LibrarySort.RELEASE -> items.sortedWith(compareByDescending<SavedItem, String?>(nullsFirst()) { it.releaseDate?.takeIf(String::isNotBlank) })
+    LibrarySort.TITLE -> items.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.title.removePrefix("The ") })
+    LibrarySort.RATING -> items.sortedWith(compareByDescending<SavedItem, Int?>(nullsFirst()) { it.rating })
+}
+
+private val MONTH = DateTimeFormatter.ofPattern("MMMM yyyy", Locale.getDefault())
+
+/** Finished titles grouped by the month you finished them, newest month first. */
+private fun byMonth(items: List<SavedItem>): List<MonthGroup> {
+    val zone = ZoneId.systemDefault()
+    return items
+        .groupBy { YearMonth.from(Instant.ofEpochMilli(it.finishedAt).atZone(zone)) }
+        .map { (month, list) -> MonthGroup(month.format(MONTH), list) }
+}
 
 /** The type pills (All / Movies / Series / Games) with how many of each you have. */
 @Composable

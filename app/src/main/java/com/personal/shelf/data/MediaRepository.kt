@@ -3,12 +3,14 @@ package com.personal.shelf.data
 import com.personal.shelf.data.remote.IgdbClient
 import com.personal.shelf.data.remote.IgdbGame
 import com.personal.shelf.data.remote.IgdbInvolvedCompany
+import com.personal.shelf.data.remote.OmdbApi
 import com.personal.shelf.data.remote.TmdbApi
 import com.personal.shelf.data.remote.TmdbDetail
 import com.personal.shelf.data.remote.TmdbItem
 import com.personal.shelf.data.remote.igdbImage
 import com.personal.shelf.data.remote.igdbLogo
 import com.personal.shelf.data.remote.tmdbImage
+import com.personal.shelf.model.ExternalRating
 import com.personal.shelf.model.FactLinks
 import com.personal.shelf.model.MediaDetail
 import com.personal.shelf.model.MediaExtras
@@ -60,6 +62,9 @@ class MediaRepository(
     private val tmdb: TmdbApi?,
     private val igdb: IgdbClient?,
     private val cache: DiskCache,
+    /** Optional: other sites' scores. Null without an OMDb key, and then they're simply not shown. */
+    private val omdb: OmdbApi? = null,
+    private val omdbKey: String = "",
 ) {
     private fun requireTmdb() = tmdb ?: throw MissingKeyException("Movies & series (TMDB)", "TMDB_API_KEY")
     private fun requireIgdb() = igdb ?: throw MissingKeyException("Games (IGDB)", "IGDB_CLIENT_ID and IGDB_CLIENT_SECRET")
@@ -173,8 +178,8 @@ class MediaRepository(
 
     suspend fun extras(type: MediaType, id: String): MediaExtras {
         val e = when (type) {
-            MediaType.MOVIE -> tmdbExtras(MediaType.MOVIE, requireTmdb().movie(id, "credits,recommendations"))
-            MediaType.SERIES -> tmdbExtras(MediaType.SERIES, requireTmdb().tv(id, "credits,recommendations"))
+            MediaType.MOVIE -> tmdbExtras(MediaType.MOVIE, requireTmdb().movie(id, "credits,recommendations,external_ids"))
+            MediaType.SERIES -> tmdbExtras(MediaType.SERIES, requireTmdb().tv(id, "credits,recommendations,external_ids"))
             MediaType.GAME -> gameExtras(id)
         }
         e.related.remember()
@@ -240,7 +245,24 @@ class MediaRepository(
         )
     }
 
-    private fun tmdbExtras(type: MediaType, d: TmdbDetail): MediaExtras {
+    /**
+     * IMDb, Rotten Tomatoes and Metacritic scores from OMDb. A failure (no key, no IMDb id, OMDb down or
+     * out of daily requests) just means no scores; it never stops the rest of the page.
+     */
+    private suspend fun externalRatings(imdbId: String?): List<ExternalRating> {
+        val api = omdb ?: return emptyList()
+        if (imdbId.isNullOrBlank()) return emptyList()
+        val t = runCatching { api.title(imdbId, omdbKey) }.getOrNull() ?: return emptyList()
+        if (t.response == "False") return emptyList()
+        fun String?.real() = this?.takeIf { it.isNotBlank() && it != "N/A" }
+        return listOfNotNull(
+            t.imdbRating.real()?.let { ExternalRating("IMDb", it, t.imdbVotes.real(), "https://www.imdb.com/title/$imdbId/") },
+            t.ratings.firstOrNull { it.source == "Rotten Tomatoes" }?.value.real()?.let { ExternalRating("Rotten Tomatoes", it) },
+            t.metascore.real()?.let { ExternalRating("Metacritic", it) },
+        )
+    }
+
+    private suspend fun tmdbExtras(type: MediaType, d: TmdbDetail): MediaExtras {
         val leads = if (type == MediaType.MOVIE) {
             d.credits?.crew.orEmpty().filter { it.job == "Director" }.map { it.toPerson("Director") }
         } else {
@@ -252,6 +274,7 @@ class MediaRepository(
             peopleTitle = "Cast & crew",
             related = d.recommendations?.results.orEmpty().mapNotNull { it.toSummary(type) },
             relatedTitle = "You might also like",
+            ratings = externalRatings(d.imdbId ?: d.externalIds?.imdbId),
         )
     }
 

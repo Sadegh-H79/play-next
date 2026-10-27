@@ -11,9 +11,11 @@ import com.personal.shelf.data.ViewPrefs
 import com.personal.shelf.data.local.MIGRATION_1_2
 import com.personal.shelf.data.local.MIGRATION_2_3
 import com.personal.shelf.data.local.MIGRATION_3_4
+import com.personal.shelf.data.local.MIGRATION_4_5
 import com.personal.shelf.data.local.ShelfDatabase
 import com.personal.shelf.data.remote.IgdbApi
 import com.personal.shelf.data.remote.IgdbClient
+import com.personal.shelf.data.remote.OmdbApi
 import com.personal.shelf.data.remote.TmdbApi
 import com.personal.shelf.data.remote.TmdbAuthInterceptor
 import com.personal.shelf.data.remote.TokenStore
@@ -78,7 +80,7 @@ class AppContainer(context: Context) {
 
     // Every schema change gets a real migration so the library on the phone is never wiped.
     private val database = Room.databaseBuilder(appContext, ShelfDatabase::class.java, "shelf.db")
-        .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+        .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
         .build()
 
     val cache = DiskCache(File(appContext.cacheDir, "api"), json)
@@ -87,7 +89,11 @@ class AppContainer(context: Context) {
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     val library = LibraryRepository(database.libraryDao(), appContext, appScope)
-    val media = MediaRepository(tmdb, igdb, cache)
+    private val omdb: OmdbApi? = BuildConfig.OMDB_API_KEY.takeIf { it.isNotBlank() }?.let {
+        retrofit("https://www.omdbapi.com/").create(OmdbApi::class.java)
+    }
+
+    val media = MediaRepository(tmdb, igdb, cache, omdb, BuildConfig.OMDB_API_KEY)
     val backup = BackupRepository(database, library, appContext)
     val recommender = Recommender(library, media, cache)
     val viewPrefs = ViewPrefs(appContext)

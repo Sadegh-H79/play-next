@@ -31,6 +31,8 @@ android {
         buildConfigField("String", "TMDB_API_KEY", "\"${secret("TMDB_API_KEY")}\"")
         buildConfigField("String", "IGDB_CLIENT_ID", "\"${secret("IGDB_CLIENT_ID")}\"")
         buildConfigField("String", "IGDB_CLIENT_SECRET", "\"${secret("IGDB_CLIENT_SECRET")}\"")
+        // Optional: IMDb / Rotten Tomatoes / Metacritic scores on details pages (free key from omdbapi.com).
+        buildConfigField("String", "OMDB_API_KEY", "\"${secret("OMDB_API_KEY")}\"")
     }
 
     // Every build must be signed with the same key, or a new APK can't install over the old one

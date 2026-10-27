@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.room.withTransaction
 import com.personal.shelf.data.local.CollectionEntity
 import com.personal.shelf.data.local.CollectionItem
+import com.personal.shelf.data.local.CollectionSection
 import com.personal.shelf.data.local.SavedItem
 import com.personal.shelf.data.local.ShelfDatabase
 import kotlinx.coroutines.Dispatchers
@@ -46,6 +47,7 @@ data class BackupItem(
     val watchedEpisode: Int? = null,
     val priority: Int? = null,
     val followNewEpisodes: Boolean = false,
+    val completedAt: Long? = null,
 )
 
 /** Collections are matched by name on import, since their database ids differ between installs. */
@@ -55,7 +57,12 @@ data class BackupCollection(
     val createdAt: Long = 0,
     val itemIds: List<String> = emptyList(),
     val coverItemId: String? = null,
+    /** Sections inside the collection, in order, with the items filed under each. */
+    val sections: List<BackupSection> = emptyList(),
 )
+
+@Serializable
+data class BackupSection(val name: String, val itemIds: List<String> = emptyList())
 
 data class ImportResult(val itemsAdded: Int, val itemsUpdated: Int, val collectionsAdded: Int)
 
@@ -78,12 +85,18 @@ class BackupRepository(
     /** Writes every item, collection and membership to [uri]. Returns the number of items. */
     suspend fun export(uri: Uri): Int = withContext(Dispatchers.IO) {
         val items = dao.getAll()
-        val members = dao.getCollectionItems().groupBy({ it.collectionId }, { it.itemId })
+        val memberships = dao.getCollectionItems()
+        val members = memberships.groupBy({ it.collectionId }, { it.itemId })
+        val filed = memberships.filter { it.sectionId != null }.groupBy({ it.sectionId }, { it.itemId })
+        val sections = dao.getSections().groupBy { it.collectionId }
         val backup = LibraryBackup(
             exportedAt = System.currentTimeMillis(),
             items = items.map { it.toBackup() },
-            collections = dao.getCollections().map {
-                BackupCollection(it.name, it.createdAt, members[it.id].orEmpty(), it.coverItemId)
+            collections = dao.getCollections().map { c ->
+                BackupCollection(
+                    c.name, c.createdAt, members[c.id].orEmpty(), c.coverItemId,
+                    sections[c.id].orEmpty().map { BackupSection(it.name, filed[it.id].orEmpty()) },
+                )
             },
         )
         val stream = context.contentResolver.openOutputStream(uri, "wt")
@@ -125,6 +138,17 @@ class BackupRepository(
                 collection.itemIds
                     .filter { dao.get(it) != null }
                     .forEach { dao.addToCollection(CollectionItem(id, it)) }
+                // Sections are matched by name too; items already filed on this phone stay where they are.
+                if (collection.sections.isNotEmpty()) {
+                    val existing = dao.getSections().filter { it.collectionId == id }.associateBy({ it.name }, { it.id }).toMutableMap()
+                    val alreadyFiled = dao.getCollectionItems().filter { it.collectionId == id && it.sectionId != null }.map { it.itemId }.toSet()
+                    collection.sections.filter { it.name.isNotBlank() }.forEach { section ->
+                        val sectionId = existing.getOrPut(section.name) {
+                            dao.insertSection(CollectionSection(collectionId = id, name = section.name, position = dao.nextSectionPosition(id)))
+                        }
+                        section.itemIds.filter { it !in alreadyFiled }.forEach { dao.setItemSection(id, it, sectionId) }
+                    }
+                }
             }
         }
         library.refreshWidget()
@@ -157,11 +181,13 @@ class BackupRepository(
 private fun SavedItem.toBackup() = BackupItem(
     id, type, sourceId, title, year, posterUrl, releaseDate, status, rating,
     addedAt, updatedAt, nextEpisodeDate, nextEpisodeLabel, notifiedFor,
-    watchedSeason, watchedEpisode, priority, followNewEpisodes,
+    watchedSeason, watchedEpisode, priority, followNewEpisodes, completedAt,
 )
 
 private fun BackupItem.toSaved() = SavedItem(
     id, type, sourceId, title, year, posterUrl, releaseDate, status, rating,
     addedAt, updatedAt, nextEpisodeDate, nextEpisodeLabel, notifiedFor,
     watchedSeason, watchedEpisode, priority?.takeIf { it in 1..10 && it != 5 }, followNewEpisodes,
+    // Backups from before completion dates: a finished item's last change is the best guess.
+    completedAt ?: updatedAt.takeIf { status == "DONE" && it > 0 },
 )

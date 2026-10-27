@@ -32,6 +32,33 @@ class ViewPrefs(context: Context) {
         prefs.edit().putString(key, mode.name).apply()
     }
 
+    private val choices = mutableMapOf<String, MutableStateFlow<*>>()
+
+    /** A stored choice such as a sort order, kept by name (an unknown name falls back to [default]). */
+    @Suppress("UNCHECKED_CAST")
+    fun <E : Enum<E>> choice(key: String, default: E, parse: (String) -> E): StateFlow<E> = synchronized(choices) {
+        choices.getOrPut(key) {
+            MutableStateFlow(prefs.getString(key, null)?.let { runCatching { parse(it) }.getOrNull() } ?: default)
+        } as MutableStateFlow<E>
+    }.asStateFlow()
+
+    @Suppress("UNCHECKED_CAST")
+    fun <E : Enum<E>> setChoice(key: String, value: E) {
+        (synchronized(choices) { choices[key] } as MutableStateFlow<E>?)?.value = value
+        prefs.edit().putString(key, value.name).apply()
+    }
+
+    fun flag(key: String): StateFlow<Boolean> = synchronized(flags) {
+        flags.getOrPut(key) { MutableStateFlow(prefs.getBoolean(key, false)) }.asStateFlow()
+    }
+
+    fun setFlag(key: String, value: Boolean) {
+        synchronized(flags) { flags.getOrPut(key) { MutableStateFlow(value) } }.value = value
+        prefs.edit().putBoolean(key, value).apply()
+    }
+
+    private val flags = mutableMapOf<String, MutableStateFlow<Boolean>>()
+
     private val folded = MutableStateFlow(prefs.getStringSet(FOLDED, emptySet()).orEmpty().toSet())
 
     /** Library sections you've folded away (by name, like "WANT"). */
@@ -47,5 +74,8 @@ class ViewPrefs(context: Context) {
         private const val FOLDED = "library-folded"
         const val COLLECTIONS = "collections"
         const val COLLECTION_ITEMS = "collection-items"
+        const val LIBRARY_SORT = "library-sort"
+        fun collectionSort(id: Long) = "collection-sort-$id"
+        fun collectionHideDone(id: Long) = "collection-hide-done-$id"
     }
 }
