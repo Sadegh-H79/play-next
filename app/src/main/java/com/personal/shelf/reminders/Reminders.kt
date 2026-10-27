@@ -14,7 +14,9 @@ import androidx.core.content.ContextCompat
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
@@ -31,7 +33,9 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import java.time.Duration
 import java.time.LocalDate
+import java.time.LocalDateTime
 import java.util.concurrent.TimeUnit
 
 /**
@@ -44,7 +48,6 @@ class ReleaseCheckWorker(context: Context, params: WorkerParameters) : Coroutine
         val container = applicationContext.appContainer
         val library = container.library
         val now = LocalDate.now()
-        val today = now.toString()
         val all = library.allOnce()
 
         // A few requests at a time instead of one by one: much quicker with a big library,
@@ -72,25 +75,28 @@ class ReleaseCheckWorker(context: Context, params: WorkerParameters) : Coroutine
                 }
             }
 
+        // Android may skip or delay a day's run (battery saving, no network), so anything that came out
+        // in the last few days and hasn't been announced yet is still announced, once.
         library.allOnce()
             .filter { it.statusValue != Status.DONE }
             .forEach { item ->
-                val message = when {
-                    item.nextEpisodeDate?.take(10) == today ->
-                        "New episode today" + (item.nextEpisodeLabel?.let { ": $it" } ?: "")
-                    item.releaseDate?.take(10) == today -> when (item.mediaType) {
-                        MediaType.SERIES -> "Premieres today"
-                        MediaType.GAME -> "Out today — time to play"
+                val episode = parseDate(item.nextEpisodeDate)?.takeIf { it.isRecent(now) }
+                val release = parseDate(item.releaseDate)?.takeIf { it.isRecent(now) }
+                val (tag, message) = when {
+                    episode != null -> "episode|$episode" to
+                        (if (episode == now) "New episode today" else "New episode out") +
+                        (item.nextEpisodeLabel?.let { ": $it" } ?: "")
+                    release != null -> "release|$release" to when {
+                        release != now -> "Out now"
+                        item.mediaType == MediaType.SERIES -> "Premieres today"
+                        item.mediaType == MediaType.GAME -> "Out today — time to play"
                         else -> "Out today"
                     }
-                    else -> null
+                    else -> return@forEach
                 }
-                if (message != null) {
-                    val tag = "$today|$message"
-                    if (item.notifiedFor != tag) {
-                        Notifier.notify(applicationContext, item.id, item.title, message)
-                        library.markNotified(item.id, tag)
-                    }
+                if (item.notifiedFor != tag) {
+                    Notifier.notify(applicationContext, item.id, item.title, message)
+                    library.markNotified(item.id, tag)
                 }
             }
 
@@ -102,17 +108,41 @@ class ReleaseCheckWorker(context: Context, params: WorkerParameters) : Coroutine
     }
 
     companion object {
-        private const val WORK_NAME = "release-check"
+        /** The old schedule ran at whatever time the app was first installed; it's replaced by this one. */
+        private const val OLD_WORK_NAME = "release-check"
+        private const val WORK_NAME = "release-check-morning"
+        private const val CHECK_NOW_NAME = "release-check-now"
+        private const val CHECK_HOUR = 9
 
+        private val networkConstraint =
+            Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
+
+        /** Once a day, around [CHECK_HOUR] in the morning (Android picks the exact minute). */
         fun schedule(context: Context) {
-            val request = PeriodicWorkRequestBuilder<ReleaseCheckWorker>(1, TimeUnit.DAYS)
-                .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+            val now = LocalDateTime.now()
+            var next = now.toLocalDate().atTime(CHECK_HOUR, 0)
+            if (!next.isAfter(now)) next = next.plusDays(1)
+            val request = PeriodicWorkRequestBuilder<ReleaseCheckWorker>(1, TimeUnit.DAYS, 1, TimeUnit.HOURS)
+                .setInitialDelay(Duration.between(now, next).toMinutes(), TimeUnit.MINUTES)
+                .setConstraints(networkConstraint)
                 .build()
-            WorkManager.getInstance(context)
-                .enqueueUniquePeriodicWork(WORK_NAME, ExistingPeriodicWorkPolicy.KEEP, request)
+            val work = WorkManager.getInstance(context)
+            work.cancelUniqueWork(OLD_WORK_NAME)
+            work.enqueueUniquePeriodicWork(WORK_NAME, ExistingPeriodicWorkPolicy.KEEP, request)
+        }
+
+        /** Runs the check right away (from the Library menu), as soon as there's a network. */
+        fun checkNow(context: Context) {
+            val request = OneTimeWorkRequestBuilder<ReleaseCheckWorker>()
+                .setConstraints(networkConstraint)
+                .build()
+            WorkManager.getInstance(context).enqueueUniqueWork(CHECK_NOW_NAME, ExistingWorkPolicy.REPLACE, request)
         }
     }
 }
+
+/** Today or up to two days ago: recent enough to still announce if a daily check was missed. */
+private fun LocalDate.isRecent(today: LocalDate) = !isAfter(today) && !isBefore(today.minusDays(2))
 
 object Notifier {
     private const val CHANNEL_ID = "releases"
@@ -123,11 +153,21 @@ object Notifier {
         context.getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
     }
 
-    fun notify(context: Context, itemId: String, title: String, text: String) {
-        val allowed = Build.VERSION.SDK_INT < 33 ||
+    /** Whether Shelf may show notifications at all (the permission, and not switched off in Settings). */
+    fun enabled(context: Context): Boolean {
+        val permitted = Build.VERSION.SDK_INT < 33 ||
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
             PackageManager.PERMISSION_GRANTED
-        if (!allowed) return
+        val manager = context.getSystemService(NotificationManager::class.java)
+        val channelOn = manager.getNotificationChannel(CHANNEL_ID)?.importance != NotificationManager.IMPORTANCE_NONE
+        return permitted && NotificationManagerCompat.from(context).areNotificationsEnabled() && channelOn
+    }
+
+    /** A sample notification, to check that they get through. */
+    fun test(context: Context) = notify(context, "test", "Shelf", "Notifications work. You'll hear about releases from your list.")
+
+    fun notify(context: Context, itemId: String, title: String, text: String) {
+        if (!enabled(context)) return
 
         val intent = Intent(context, MainActivity::class.java)
             .putExtra(MainActivity.EXTRA_ITEM_ID, itemId)

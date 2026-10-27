@@ -10,3 +10,10 @@
 -keepattributes Signature,InnerClasses,EnclosingMethod,RuntimeVisibleAnnotations,RuntimeVisibleParameterAnnotations,AnnotationDefault
 -keep interface com.personal.shelf.data.remote.** { *; }
 -keep class com.personal.shelf.data.remote.** { *; }
+
+# Some libraries tell objects apart by their class. R8 can merge two similar classes into one, which
+# made both home-screen widgets the same class: Glance then sent one widget's updates to the other.
+# Keep each widget, worker and ViewModel its own class.
+-keep class * extends androidx.glance.appwidget.GlanceAppWidget { *; }
+-keep class * extends androidx.work.ListenableWorker { *; }
+-keep class * extends androidx.lifecycle.ViewModel

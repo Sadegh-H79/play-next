@@ -1,6 +1,8 @@
 package com.personal.shelf.ui.library
 
+import android.content.Intent
 import android.net.Uri
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -53,9 +55,11 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
@@ -73,6 +77,8 @@ import com.personal.shelf.model.MediaType
 import com.personal.shelf.ui.PriorityPicker
 import com.personal.shelf.model.Status
 import com.personal.shelf.model.UpcomingItem
+import com.personal.shelf.reminders.Notifier
+import com.personal.shelf.reminders.ReleaseCheckWorker
 import com.personal.shelf.model.countdown
 import com.personal.shelf.model.upcomingFrom
 import com.personal.shelf.ui.MessageBox
@@ -194,6 +200,8 @@ fun LibraryScreen(
         uri?.let { vm.import(it) }
     }
     var menu by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val grid = rememberLazyGridState()
     LaunchedEffect(scrollToTop) { scrollToTop.collect { grid.scrollToTop() } }
 
@@ -218,6 +226,24 @@ fun LibraryScreen(
                                     menu = false
                                     // Some file managers label .json files as plain text or generic binary.
                                     importFile.launch(arrayOf("application/json", "text/*", "application/octet-stream"))
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Test notifications") },
+                                onClick = {
+                                    menu = false
+                                    if (Notifier.enabled(context)) {
+                                        // A sample right away, plus a real check of your list for releases.
+                                        Notifier.test(context)
+                                        ReleaseCheckWorker.checkNow(context)
+                                        scope.launch { snackbar.showSnackbar("Sent a test notification. Checking your list for releases now.") }
+                                    } else {
+                                        scope.launch { snackbar.showSnackbar("Notifications are off for Shelf. Turn them on here.") }
+                                        context.startActivity(
+                                            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                                                .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                                        )
+                                    }
                                 },
                             )
                         }
