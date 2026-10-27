@@ -5,7 +5,9 @@ import android.net.Uri
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -29,8 +31,10 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.Flag
+import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -59,6 +63,10 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -68,12 +76,14 @@ import androidx.lifecycle.viewModelScope
 import com.personal.shelf.data.BackupException
 import com.personal.shelf.data.BackupRepository
 import com.personal.shelf.data.LibraryRepository
+import com.personal.shelf.data.ViewPrefs
 import com.personal.shelf.data.local.SavedItem
 import com.personal.shelf.data.local.mediaType
 import com.personal.shelf.data.local.priorityValue
 import com.personal.shelf.data.local.statusValue
 import com.personal.shelf.model.EpisodeProgress
 import com.personal.shelf.model.MediaType
+import com.personal.shelf.model.PRIORITY_DEFAULT
 import com.personal.shelf.ui.PriorityPicker
 import com.personal.shelf.model.Status
 import com.personal.shelf.model.UpcomingItem
@@ -81,7 +91,14 @@ import com.personal.shelf.reminders.Notifier
 import com.personal.shelf.reminders.ReleaseCheckWorker
 import com.personal.shelf.model.countdown
 import com.personal.shelf.model.upcomingFrom
+import com.personal.shelf.ui.CircleIconButton
+import com.personal.shelf.ui.CollapsibleSectionHeader
+import com.personal.shelf.ui.LargeTitleBar
 import com.personal.shelf.ui.MessageBox
+import com.personal.shelf.ui.PillRow
+import com.personal.shelf.ui.PosterBadge
+import com.personal.shelf.ui.PosterShape
+import com.personal.shelf.ui.StarGold
 import com.personal.shelf.ui.Poster
 import com.personal.shelf.ui.PosterCard
 import com.personal.shelf.ui.SectionTitle
@@ -99,10 +116,15 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 
+/** One status section of the library (Watching, To watch, Watched), already filtered by type. */
+data class LibrarySection(val status: Status, val items: List<SavedItem>)
+
 data class LibraryState(
     val type: MediaType? = null,
-    val status: Status = Status.WANT,
-    val items: List<SavedItem> = emptyList(),
+    /** In Sequel's order: what you're on now, what's next, what's done. Empty ones are left out. */
+    val sections: List<LibrarySection> = emptyList(),
+    /** Section names (Status.name) folded away. */
+    val folded: Set<String> = emptySet(),
     val counts: Map<MediaType?, Int> = emptyMap(),
     val upNext: List<UpcomingItem> = emptyList(),
     val isEmpty: Boolean = true,
@@ -113,21 +135,24 @@ data class LibraryState(
 class LibraryViewModel(
     private val library: LibraryRepository,
     private val backup: BackupRepository,
+    private val prefs: ViewPrefs,
 ) : ViewModel() {
     private val type = MutableStateFlow<MediaType?>(null)
-    private val status = MutableStateFlow(Status.WANT)
 
-    val state = combine(library.items, type, status) { all, t, s ->
-        val inStatus = all.filter { it.statusValue == s }
-        val shown = inStatus.filter { t == null || it.mediaType == t }
+    val state = combine(library.items, type, prefs.foldedSections) { all, t, folded ->
+        val shown = all.filter { t == null || it.mediaType == t }
         LibraryState(
             type = t,
-            status = s,
-            // The to watch/play list is in priority order (the list is already newest first,
-            // and the sort is stable, so within a priority the newest stays first).
-            items = if (s == Status.WANT) shown.sortedByDescending { it.priorityValue } else shown,
-            counts = inStatus.groupingBy<SavedItem, MediaType?> { it.mediaType }.eachCount() + (null to inStatus.size),
-            upNext = upcomingFrom(all),
+            sections = SECTION_ORDER.mapNotNull { s ->
+                val inStatus = shown.filter { it.statusValue == s }
+                // The to watch/play list is in priority order (the list is already newest first,
+                // and the sort is stable, so within a priority the newest stays first).
+                val ordered = if (s == Status.WANT) inStatus.sortedByDescending { it.priorityValue } else inStatus
+                ordered.takeIf { it.isNotEmpty() }?.let { LibrarySection(s, it) }
+            },
+            folded = folded,
+            counts = all.groupingBy<SavedItem, MediaType?> { it.mediaType }.eachCount() + (null to all.size),
+            upNext = upcomingFrom(shown),
             isEmpty = all.isEmpty(),
             loaded = true,
         )
@@ -135,7 +160,7 @@ class LibraryViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), LibraryState())
 
     fun setType(value: MediaType?) { type.value = value }
-    fun setStatus(value: Status) { status.value = value }
+    fun toggleFolded(status: Status) = prefs.setFolded(status.name, status.name !in state.value.folded)
 
     fun changeStatus(item: SavedItem, value: Status) = viewModelScope.launch { library.setStatus(item.id, value) }
     fun setPriority(item: SavedItem, value: Int) = viewModelScope.launch { library.setPriority(item.id, value) }
@@ -185,7 +210,7 @@ fun LibraryScreen(
     onSearch: () -> Unit,
     scrollToTop: Flow<Unit>,
 ) {
-    val vm = appViewModel { LibraryViewModel(it.library, it.backup) }
+    val vm = appViewModel { LibraryViewModel(it.library, it.backup, it.viewPrefs) }
     val state by vm.state.collectAsStateWithLifecycle()
 
     val snackbar = remember { SnackbarHostState() }
@@ -207,14 +232,12 @@ fun LibraryScreen(
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text("Library") },
+            LargeTitleBar(
+                title = "Library",
                 actions = {
-                    IconButton(onClick = onSearch) { Icon(Icons.Outlined.Search, contentDescription = "Search") }
+                    CircleIconButton(Icons.Outlined.Search, contentDescription = "Search", onClick = onSearch)
                     Box {
-                        IconButton(onClick = { menu = true }) {
-                            Icon(Icons.Outlined.MoreVert, contentDescription = "More")
-                        }
+                        CircleIconButton(Icons.Outlined.MoreHoriz, contentDescription = "More", onClick = { menu = true })
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                             DropdownMenuItem(
                                 text = { Text("Export library") },
@@ -264,33 +287,34 @@ fun LibraryScreen(
             )
             return@Scaffold
         }
-        // The status and type filters stay pinned at the top once you scroll past them: a copy is
-        // drawn over the grid as soon as the real one starts to leave the screen.
-        val filtersIndex = if (state.upNext.isNotEmpty()) 1 else 0
-        val pinFilters by remember(filtersIndex) {
+        // The type pills stay pinned at the top once you scroll past them: a copy is drawn over the
+        // grid as soon as the real one starts to leave the screen.
+        val pinFilters by remember {
             derivedStateOf {
                 val info = grid.layoutInfo.visibleItemsInfo.firstOrNull { it.key == FILTERS_KEY }
-                if (info != null) info.offset.y < 0 else grid.firstVisibleItemIndex > filtersIndex
+                if (info != null) info.offset.y < 0 else grid.firstVisibleItemIndex > 0
             }
         }
         Box(Modifier.padding(padding).fillMaxSize()) {
+            // Sequel's library: one long page of poster-only grids, a section per status, each with a
+            // header you can tap to fold it away.
             LazyVerticalGrid(
                 state = grid,
-                columns = GridCells.Adaptive(108.dp),
+                columns = GridCells.Adaptive(104.dp),
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.fillMaxSize(),
             ) {
+                item(key = FILTERS_KEY, span = { GridItemSpan(maxLineSpan) }) {
+                    LibraryFilters(state, vm::setType)
+                }
                 if (state.upNext.isNotEmpty()) {
-                    item(span = { GridItemSpan(maxLineSpan) }) {
+                    item(key = "up-next", span = { GridItemSpan(maxLineSpan) }) {
                         UpNextRow(state.upNext, onOpen)
                     }
                 }
-                item(key = FILTERS_KEY, span = { GridItemSpan(maxLineSpan) }) {
-                    LibraryFilters(state, vm::setStatus, vm::setType)
-                }
-                if (state.items.isEmpty()) {
+                if (state.sections.isEmpty()) {
                     item(span = { GridItemSpan(maxLineSpan) }) {
                         Text(
                             text = "Nothing here yet.",
@@ -299,24 +323,33 @@ fun LibraryScreen(
                         )
                     }
                 }
-                items(state.items, key = { it.id }) { item ->
-                    LibraryCard(
-                        item = item,
-                        onOpen = { onOpen(item.mediaType, item.sourceId) },
-                        onStatus = { vm.changeStatus(item, it) },
-                        onPriority = { vm.setPriority(item, it) },
-                        onRemove = { vm.remove(item) },
-                    )
+                state.sections.forEach { section ->
+                    val folded = section.status.name in state.folded
+                    item(key = "h-${section.status}", span = { GridItemSpan(maxLineSpan) }) {
+                        CollapsibleSectionHeader(
+                            title = sectionTitle(section.status, state.type),
+                            count = section.items.size,
+                            collapsed = folded,
+                            onToggle = { vm.toggleFolded(section.status) },
+                            modifier = Modifier.padding(top = 8.dp),
+                        )
+                    }
+                    if (!folded) {
+                        items(section.items, key = { it.id }) { item ->
+                            LibraryCard(
+                                item = item,
+                                onOpen = { onOpen(item.mediaType, item.sourceId) },
+                                onStatus = { vm.changeStatus(item, it) },
+                                onPriority = { vm.setPriority(item, it) },
+                                onRemove = { vm.remove(item) },
+                            )
+                        }
+                    }
                 }
             }
             if (pinFilters) {
-                Surface(color = MaterialTheme.colorScheme.background, shadowElevation = 3.dp) {
-                    LibraryFilters(
-                        state,
-                        vm::setStatus,
-                        vm::setType,
-                        Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 10.dp),
-                    )
+                Surface(color = MaterialTheme.colorScheme.background) {
+                    LibraryFilters(state, vm::setType, Modifier.fillMaxWidth().padding(bottom = 8.dp))
                 }
             }
         }
@@ -326,37 +359,37 @@ fun LibraryScreen(
 
 private const val FILTERS_KEY = "filters"
 
-/** The status buttons (To watch / Watching / Watched) and the type chips with their counts. */
+/** In Sequel's order: what you're on now, what's next, what's done. */
+private val SECTION_ORDER = listOf(Status.IN_PROGRESS, Status.WANT, Status.DONE)
+
+/** The type pills (All / Movies / Series / Games) with how many of each you have. */
 @Composable
 private fun LibraryFilters(
     state: LibraryState,
-    onStatus: (Status) -> Unit,
     onType: (MediaType?) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-            Status.entries.forEachIndexed { index, s ->
-                SegmentedButton(
-                    selected = state.status == s,
-                    onClick = { onStatus(s) },
-                    shape = SegmentedButtonDefaults.itemShape(index, Status.entries.size),
-                ) { Text(s.labelFor(state.type), maxLines = 1) }
-            }
-        }
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            val filters = listOf<MediaType?>(null) + MediaType.entries
-            items(filters) { t ->
-                FilterChip(
-                    selected = state.type == t,
-                    onClick = { onType(t) },
-                    label = { Text("${t?.plural ?: "All"} ${state.counts[t] ?: 0}") },
+    PillRow(
+        options = listOf<MediaType?>(null) + MediaType.entries,
+        selected = state.type,
+        label = { it?.plural ?: "All" },
+        onSelect = onType,
+        count = { state.counts[it] ?: 0 },
+        modifier = modifier
+            // The grid has 16 dp side margins; let the pills scroll right up to the screen's edges.
+            .layout { measurable, constraints ->
+                val extra = 32.dp.roundToPx()
+                val placeable = measurable.measure(
+                    constraints.copy(minWidth = constraints.minWidth + extra, maxWidth = constraints.maxWidth + extra)
                 )
+                layout(constraints.maxWidth, placeable.height) { placeable.place(-extra / 2, 0) }
             }
-        }
-    }
+            .padding(vertical = 4.dp),
+    )
 }
+
 /** Poster with a long-press menu for quickly changing status (and priority), like Sequel. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun LibraryCard(
     item: SavedItem,
@@ -368,20 +401,27 @@ private fun LibraryCard(
     var menu by remember { mutableStateOf(false) }
     val wanted = item.statusValue == Status.WANT
     val priority = item.priorityValue
-    Box {
-        PosterCard(
-            title = item.title,
-            subtitle = listOfNotNull(
-                item.mediaType.label,
-                // A series you're watching shows where you are instead of its year.
-                EpisodeProgress.of(item.watchedSeason, item.watchedEpisode)
-                    ?.takeIf { item.statusValue == Status.IN_PROGRESS }?.label ?: item.year,
-            ).joinToString(" · "),
-            stars = item.rating,
-            posterUrl = item.posterUrl,
-            onClick = onOpen,
-            onLongClick = { menu = true },
-        )
+    // Like Sequel, the grid shows posters only; a badge in the corner adds what matters for the
+    // section: where you are in a series, your rating, or a raised/lowered priority.
+    val badge: Pair<String, ImageVector?>? = when (item.statusValue) {
+        Status.IN_PROGRESS -> EpisodeProgress.of(item.watchedSeason, item.watchedEpisode)?.let { it.label to null }
+        Status.DONE -> item.rating?.let { "$it" to Icons.Filled.Star }
+        Status.WANT -> priority.takeIf { it != PRIORITY_DEFAULT }?.let { "$it" to Icons.Outlined.Flag }
+    }
+    Box(
+        Modifier
+            .clip(PosterShape)
+            .combinedClickable(onClick = onOpen, onLongClick = { menu = true }),
+    ) {
+        Poster(item.posterUrl, item.title, Modifier.fillMaxWidth())
+        if (badge != null) {
+            PosterBadge(
+                text = badge.first,
+                icon = badge.second,
+                iconTint = if (item.statusValue == Status.DONE) StarGold else Color.White,
+                modifier = Modifier.align(Alignment.BottomStart).padding(6.dp),
+            )
+        }
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
             if (wanted) {
                 PriorityPicker(
@@ -414,7 +454,7 @@ private fun UpNextRow(items: List<UpcomingItem>, onOpen: (MediaType, String) -> 
             items(items, key = { it.item.id }) { up ->
                 Surface(
                     shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    color = MaterialTheme.colorScheme.surfaceContainer,
                     // A fixed size, so long titles don't make some cards taller than others.
                     modifier = Modifier
                         .size(width = 250.dp, height = 92.dp)
@@ -425,9 +465,9 @@ private fun UpNextRow(items: List<UpcomingItem>, onOpen: (MediaType, String) -> 
                         Spacer(Modifier.width(12.dp))
                         Column {
                             Text(
-                                text = countdown(up.date),
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.primary,
+                                text = countdown(up.date).uppercase(),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                             Spacer(Modifier.height(2.dp))
                             Text(
@@ -449,4 +489,13 @@ private fun UpNextRow(items: List<UpcomingItem>, onOpen: (MediaType, String) -> 
             }
         }
     }
+}
+
+/** "To watch", "Playing"... and with all types shown, both words ("To watch & play"). */
+private fun sectionTitle(status: Status, type: MediaType?): String = if (type != null) {
+    status.labelFor(type)
+} else when (status) {
+    Status.WANT -> "To watch & play"
+    Status.IN_PROGRESS -> "Watching & playing"
+    Status.DONE -> "Watched & played"
 }

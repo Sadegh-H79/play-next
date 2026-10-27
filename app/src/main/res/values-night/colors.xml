@@ -1,0 +1,4 @@
+<resources>
+    <!-- Sequel-style pure black behind the app in dark mode (white in light mode, see values/). -->
+    <color name="window_background">#000000</color>
+</resources>

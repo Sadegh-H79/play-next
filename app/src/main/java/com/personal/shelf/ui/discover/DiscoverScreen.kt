@@ -69,7 +69,9 @@ import com.personal.shelf.model.MediaSummary
 import com.personal.shelf.model.MediaType
 import com.personal.shelf.model.Status
 import com.personal.shelf.ui.MediaRow
+import com.personal.shelf.ui.LargeTitleBar
 import com.personal.shelf.ui.MessageBox
+import com.personal.shelf.ui.PillRow
 import com.personal.shelf.ui.PlaceholderRow
 import com.personal.shelf.ui.Poster
 import com.personal.shelf.ui.SectionTitle
@@ -349,21 +351,16 @@ fun DiscoverScreen(
                         },
                     )
                 } else {
-                    TopAppBar(title = { Text("Discover") })
+                    LargeTitleBar("Discover")
                 }
-                ScrollableTabRow(
-                    selectedTabIndex = discoverTabs.indexOf(state.tab),
-                    edgePadding = 16.dp,
-                    divider = {},
-                ) {
-                    discoverTabs.forEach { t ->
-                        Tab(
-                            selected = state.tab == t,
-                            onClick = { vm.setTab(t) },
-                            text = { Text(t?.plural ?: "All") },
-                        )
-                    }
-                }
+                // Sequel's filter bar: pills instead of tabs, the chosen one solid.
+                PillRow(
+                    options = discoverTabs,
+                    selected = state.tab,
+                    label = { it?.plural ?: "All" },
+                    onSelect = vm::setTab,
+                    modifier = Modifier.padding(top = 4.dp, bottom = 8.dp),
+                )
             }
         },
         bottomBar = {

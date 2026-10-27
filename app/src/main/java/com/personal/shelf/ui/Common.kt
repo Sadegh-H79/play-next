@@ -71,7 +71,7 @@ fun Poster(url: String?, title: String, modifier: Modifier = Modifier) {
     Box(
         modifier = modifier
             .aspectRatio(2f / 3f)
-            .clip(RoundedCornerShape(10.dp))
+            .clip(PosterShape)
             .background(MaterialTheme.colorScheme.surfaceVariant),
         contentAlignment = Alignment.Center,
     ) {
@@ -112,7 +112,7 @@ fun PosterCard(
         Spacer(Modifier.height(6.dp))
         Text(
             text = title,
-            style = MaterialTheme.typography.labelLarge,
+            style = MaterialTheme.typography.labelMedium,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
@@ -164,11 +164,12 @@ fun rowPosterWidth(): Dp {
 private const val ROW_PADDING = 16f
 private const val ROW_GAP = 12f
 
+/** A bold section heading, like Sequel's (20-point bold, iOS's "title 3"). */
 @Composable
 fun SectionTitle(text: String, modifier: Modifier = Modifier, horizontalPadding: Dp = 16.dp) {
     Text(
         text = text,
-        style = MaterialTheme.typography.titleMedium,
+        style = MaterialTheme.typography.titleLarge,
         modifier = modifier.padding(horizontal = horizontalPadding, vertical = 8.dp),
     )
 }

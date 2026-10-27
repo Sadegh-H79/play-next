@@ -32,7 +32,19 @@ class ViewPrefs(context: Context) {
         prefs.edit().putString(key, mode.name).apply()
     }
 
+    private val folded = MutableStateFlow(prefs.getStringSet(FOLDED, emptySet()).orEmpty().toSet())
+
+    /** Library sections you've folded away (by name, like "WANT"). */
+    val foldedSections: StateFlow<Set<String>> = folded.asStateFlow()
+
+    fun setFolded(section: String, fold: Boolean) {
+        val next = if (fold) folded.value + section else folded.value - section
+        folded.value = next
+        prefs.edit().putStringSet(FOLDED, next).apply()
+    }
+
     companion object {
+        private const val FOLDED = "library-folded"
         const val COLLECTIONS = "collections"
         const val COLLECTION_ITEMS = "collection-items"
     }

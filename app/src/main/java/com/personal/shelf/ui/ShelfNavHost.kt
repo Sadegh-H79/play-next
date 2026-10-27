@@ -11,12 +11,26 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.filled.CollectionsBookmark
+import androidx.compose.material.icons.filled.Explore
+import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.outlined.CollectionsBookmark
 import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.VideoLibrary
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -81,13 +95,13 @@ private object Routes {
     fun addToCollection(id: Long) = "collection/$id/add"
 }
 
-private data class Tab(val route: String, val label: String, val icon: ImageVector)
+private data class Tab(val route: String, val label: String, val icon: ImageVector, val selectedIcon: ImageVector)
 
 // Search lives at the bottom of Discover now, so there are three tabs.
 private val tabs = listOf(
-    Tab(Routes.LIBRARY, "Library", Icons.Outlined.VideoLibrary),
-    Tab(Routes.DISCOVER, "Discover", Icons.Outlined.Explore),
-    Tab(Routes.COLLECTIONS, "Collections", Icons.Outlined.CollectionsBookmark),
+    Tab(Routes.LIBRARY, "Library", Icons.Outlined.VideoLibrary, Icons.Filled.VideoLibrary),
+    Tab(Routes.DISCOVER, "Discover", Icons.Outlined.Explore, Icons.Filled.Explore),
+    Tab(Routes.COLLECTIONS, "Collections", Icons.Outlined.CollectionsBookmark, Icons.Filled.CollectionsBookmark),
 )
 private val tabRoutes = tabs.map { it.route }.toSet()
 
@@ -159,17 +173,8 @@ fun ShelfNavHost(openItemId: String?, sharedQuery: String?) {
     Scaffold(
         bottomBar = {
             if (currentRoute in tabRoutes) {
-                NavigationBar {
-                    tabs.forEach { tab ->
-                        NavigationBarItem(
-                            selected = currentRoute == tab.route,
-                            onClick = {
-                                if (currentRoute == tab.route) reselected.tryEmit(tab.route) else nav.switchTab(tab.route)
-                            },
-                            icon = { Icon(tab.icon, contentDescription = null) },
-                            label = { Text(tab.label) },
-                        )
-                    }
+                ShelfTabBar(currentRoute) { tab ->
+                    if (currentRoute == tab.route) reselected.tryEmit(tab.route) else nav.switchTab(tab.route)
                 }
             }
         },
@@ -292,4 +297,45 @@ private fun RecordedTab(layer: GraphicsLayer, content: @Composable () -> Unit) {
                 drawLayer(layer)
             },
     ) { content() }
+}
+
+/**
+ * An iOS-style tab bar, as in Sequel: a hairline on top, small icons with tiny labels, the current tab
+ * white (filled icon) and the others grey, and no highlight pill.
+ */
+@Composable
+private fun ShelfTabBar(currentRoute: String?, onTab: (Tab) -> Unit) {
+    Column(Modifier.background(MaterialTheme.colorScheme.surfaceContainerLow)) {
+        HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
+        Row(
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .height(54.dp),
+        ) {
+            tabs.forEach { tab ->
+                val selected = currentRoute == tab.route
+                val tint = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(54.dp)
+                        // No ripple: iOS tab bars just switch.
+                        .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onTab(tab) },
+                ) {
+                    Icon(
+                        if (selected) tab.selectedIcon else tab.icon,
+                        contentDescription = null,
+                        tint = tint,
+                        modifier = Modifier.size(25.dp),
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(tab.label, style = MaterialTheme.typography.labelSmall, color = tint)
+                }
+            }
+        }
+    }
 }

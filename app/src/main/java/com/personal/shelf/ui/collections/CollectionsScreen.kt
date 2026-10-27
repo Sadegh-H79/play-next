@@ -74,7 +74,10 @@ import com.personal.shelf.data.local.mediaType
 import com.personal.shelf.model.MediaType
 import com.personal.shelf.ui.MessageBox
 import com.personal.shelf.ui.Poster
+import com.personal.shelf.ui.CircleIconButton
+import com.personal.shelf.ui.LargeTitleBar
 import com.personal.shelf.ui.PosterCard
+import com.personal.shelf.ui.PosterShape
 import com.personal.shelf.ui.appViewModel
 import com.personal.shelf.ui.scrollToTop
 import kotlinx.coroutines.flow.Flow
@@ -109,16 +112,13 @@ fun CollectionsScreen(onOpenCollection: (Long) -> Unit, scrollToTop: Flow<Unit>)
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text("Collections") },
-                actions = { ViewModeButton(mode, vm::setMode) },
-            )
-        },
-        floatingActionButton = {
-            ExtendedFloatingActionButton(
-                onClick = { creating = true },
-                icon = { Icon(Icons.Outlined.Add, contentDescription = null) },
-                text = { Text("New") },
+            // Sequel keeps "new collection" up by the title rather than in a floating button.
+            LargeTitleBar(
+                title = "Collections",
+                actions = {
+                    ViewModeButton(mode, vm::setMode, round = true)
+                    CircleIconButton(Icons.Outlined.Add, contentDescription = "New collection", onClick = { creating = true })
+                },
             )
         },
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
@@ -154,8 +154,8 @@ fun CollectionsScreen(onOpenCollection: (Long) -> Unit, scrollToTop: Flow<Unit>)
                 items(list, key = { it.id }) { c ->
                     Column(Modifier.clickable { onOpenCollection(c.id) }) {
                         CollectionCover(c, Modifier.fillMaxWidth())
-                        Spacer(Modifier.height(6.dp))
-                        Text(c.name, style = MaterialTheme.typography.labelLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Spacer(Modifier.height(8.dp))
+                        Text(c.name, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         Text(
                             countLabel(c.count),
                             style = MaterialTheme.typography.bodySmall,
@@ -188,8 +188,8 @@ private fun CollectionCover(collection: CollectionWithCount, modifier: Modifier 
         Box(
             modifier
                 .aspectRatio(2f / 3f)
-                .clip(RoundedCornerShape(10.dp))
-                .background(MaterialTheme.colorScheme.surfaceVariant),
+                .clip(PosterShape)
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
@@ -204,10 +204,14 @@ private fun CollectionCover(collection: CollectionWithCount, modifier: Modifier 
 
 /** Toolbar button that switches between large posters, a poster grid and a list. */
 @Composable
-private fun ViewModeButton(mode: ViewMode, onMode: (ViewMode) -> Unit) {
+private fun ViewModeButton(mode: ViewMode, onMode: (ViewMode) -> Unit, round: Boolean = false) {
     var open by remember { mutableStateOf(false) }
     Box {
-        IconButton(onClick = { open = true }) { Icon(mode.icon, contentDescription = "View: ${mode.label}") }
+        if (round) {
+            CircleIconButton(mode.icon, contentDescription = "View: ${mode.label}", onClick = { open = true })
+        } else {
+            IconButton(onClick = { open = true }) { Icon(mode.icon, contentDescription = "View: ${mode.label}") }
+        }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             ViewMode.entries.forEach { m ->
                 DropdownMenuItem(
