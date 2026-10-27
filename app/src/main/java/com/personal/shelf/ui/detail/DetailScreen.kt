@@ -45,8 +45,10 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.BookmarkAdd
+import androidx.compose.material.icons.outlined.BookmarkAdded
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Done
+import androidx.compose.material.icons.outlined.Event
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Language
@@ -58,12 +60,19 @@ import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
@@ -71,6 +80,7 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -300,81 +310,91 @@ fun DetailScreen(
         }
     }
 
-    // Pull down at the top: first the banner opens, then the page slides away to the tab it came from.
-    val listState = rememberLazyListState()
-    val pullDown = rememberPullDownState(
-        isAtTop = { listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0 },
-        onExit = onExit,
-    )
-
-    Scaffold(
-        modifier = Modifier.pullDownPage(pullDown),
-        topBar = {
-            TopAppBar(
-                title = {},
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
-            )
-        },
-    ) { padding ->
-        val d = detail
-        val loaded = (d as? Loadable.Loaded)?.value
-        // Something to put in the header right away: the full details, or what the list/library knew.
-        val summary = loaded?.summary ?: saved?.toSummary() ?: vm.known
-        when {
-            summary == null && d is Loadable.Failed -> MessageBox(d.message, Modifier.padding(padding), "Retry", vm::load)
-            summary == null -> LoadingBox(Modifier.padding(padding))
-            else -> DetailContent(
-                summary = summary,
-                detail = loaded,
-                detailError = (d as? Loadable.Failed)?.message,
-                extras = extras,
-                saved = saved,
-                bottomPadding = padding.calculateBottomPadding(),
-                onRetry = vm::load,
-                onStatus = setStatus,
-                onFollow = vm::setFollow,
-                onPriority = vm::setPriority,
-                onRemove = vm::remove,
-                onRating = vm::setRating,
-                onProgress = vm::setProgress,
-                onCollections = { showCollections = true },
-                listState = listState,
-                pullDown = pullDown,
-                onOpen = onOpen,
-                onPerson = onPerson,
-            )
-        }
-    }
-
-    if (showCollections) {
-        CollectionPicker(
-            // Only watched while the picker is open, so the page doesn't re-run that query on every change.
-            collections = vm.collections.collectAsStateWithLifecycle().value,
-            selected = membership,
-            onToggle = vm::toggleCollection,
-            onCreate = vm::createCollection,
-            onDismiss = { showCollections = false },
+    // Material You: the page takes its colours from the poster (the wallpaper's until it's read).
+    val posterUrl = (detail as? Loadable.Loaded)?.value?.summary?.posterUrl ?: saved?.posterUrl ?: vm.known?.posterUrl
+    MaterialYouTheme(posterUrl) {
+        // Pull down at the top: first the banner opens, then the page slides away to the tab it came from.
+        val listState = rememberLazyListState()
+        val pullDown = rememberPullDownState(
+            isAtTop = { listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0 },
+            onExit = onExit,
         )
-    }
-    if (askFollow) {
-        AlertDialog(
-            onDismissRequest = { askFollow = false },
-            icon = { Icon(Icons.Outlined.NotificationsActive, contentDescription = null) },
-            title = { Text("Tell you about new episodes?") },
-            text = {
-                Text(
-                    "This series is still running. When new episodes are announced, Shelf will notify you " +
-                        "and move it back to Watching."
+
+        Scaffold(
+            modifier = Modifier.pullDownPage(pullDown),
+            topBar = {
+                TopAppBar(
+                    title = {},
+                    navigationIcon = {
+                        // A tonal round button stays readable over any backdrop.
+                        FilledTonalIconButton(
+                            onClick = onBack,
+                            colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.9f),
+                            ),
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
                 )
             },
-            confirmButton = { TextButton(onClick = { askFollow = false; vm.setFollow(true) }) { Text("Notify me") } },
-            dismissButton = { TextButton(onClick = { askFollow = false }) { Text("No thanks") } },
-        )
+        ) { padding ->
+            val d = detail
+            val loaded = (d as? Loadable.Loaded)?.value
+            // Something to put in the header right away: the full details, or what the list/library knew.
+            val summary = loaded?.summary ?: saved?.toSummary() ?: vm.known
+            when {
+                summary == null && d is Loadable.Failed -> MessageBox(d.message, Modifier.padding(padding), "Retry", vm::load)
+                summary == null -> LoadingBox(Modifier.padding(padding))
+                else -> DetailContent(
+                    summary = summary,
+                    detail = loaded,
+                    detailError = (d as? Loadable.Failed)?.message,
+                    extras = extras,
+                    saved = saved,
+                    bottomPadding = padding.calculateBottomPadding(),
+                    onRetry = vm::load,
+                    onStatus = setStatus,
+                    onFollow = vm::setFollow,
+                    onPriority = vm::setPriority,
+                    onRemove = vm::remove,
+                    onRating = vm::setRating,
+                    onProgress = vm::setProgress,
+                    onCollections = { showCollections = true },
+                    listState = listState,
+                    pullDown = pullDown,
+                    onOpen = onOpen,
+                    onPerson = onPerson,
+                )
+            }
+        }
+
+        if (showCollections) {
+            CollectionPicker(
+                // Only watched while the picker is open, so the page doesn't re-run that query on every change.
+                collections = vm.collections.collectAsStateWithLifecycle().value,
+                selected = membership,
+                onToggle = vm::toggleCollection,
+                onCreate = vm::createCollection,
+                onDismiss = { showCollections = false },
+            )
+        }
+        if (askFollow) {
+            AlertDialog(
+                onDismissRequest = { askFollow = false },
+                icon = { Icon(Icons.Outlined.NotificationsActive, contentDescription = null) },
+                title = { Text("Tell you about new episodes?") },
+                text = {
+                    Text(
+                        "This series is still running. When new episodes are announced, Shelf will notify you " +
+                            "and move it back to Watching."
+                    )
+                },
+                confirmButton = { TextButton(onClick = { askFollow = false; vm.setFollow(true) }) { Text("Notify me") } },
+                dismissButton = { TextButton(onClick = { askFollow = false }) { Text("No thanks") } },
+            )
+        }
     }
 }
 
@@ -435,7 +455,7 @@ private fun DetailContent(
                         Text(
                             text = summary.title,
                             style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.SemiBold,
+                            fontWeight = FontWeight.Medium,
                             maxLines = 3,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -445,22 +465,27 @@ private fun DetailContent(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         detail?.rating?.let { rating ->
-                            Spacer(Modifier.height(4.dp))
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Filled.Star, contentDescription = null, tint = StarGold, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text(
-                                    text = "%.1f".format(rating),
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.Bold,
-                                    color = ratingColor(rating),
-                                )
-                                detail.ratingCount?.takeIf { it > 0 }?.let { count ->
+                            Spacer(Modifier.height(8.dp))
+                            Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHighest) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(start = 8.dp, end = 12.dp, top = 4.dp, bottom = 4.dp),
+                                ) {
+                                    Icon(Icons.Filled.Star, contentDescription = null, tint = StarGold, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(4.dp))
                                     Text(
-                                        text = " · ${NumberFormat.getIntegerInstance().format(count)} ratings",
+                                        text = "%.1f".format(rating),
                                         style = MaterialTheme.typography.labelLarge,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        fontWeight = FontWeight.Bold,
+                                        color = ratingColor(rating),
                                     )
+                                    detail.ratingCount?.takeIf { it > 0 }?.let { count ->
+                                        Text(
+                                            text = " · ${NumberFormat.getIntegerInstance().format(count)}",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -494,67 +519,93 @@ private fun DetailContent(
                         }
                     }
                 } else {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        SingleChoiceSegmentedButtonRow(Modifier.weight(1f)) {
-                            Status.entries.forEachIndexed { index, s ->
-                                SegmentedButton(
-                                    selected = saved.statusValue == s,
-                                    onClick = { onStatus(s) },
-                                    shape = SegmentedButtonDefaults.itemShape(index, Status.entries.size),
-                                ) { Text(s.labelFor(type), maxLines = 1) }
-                            }
-                        }
-                        IconButton(onClick = onRemove) {
-                            Icon(Icons.Outlined.Delete, contentDescription = "Remove from library")
-                        }
-                    }
-                    if (saved.statusValue == Status.WANT) {
-                        PriorityPicker(
-                            value = saved.priorityValue,
-                            onSet = onPriority,
-                            modifier = Modifier.align(Alignment.End).padding(top = 10.dp),
-                        )
-                    }
-                    // You can rate something you're partway through as well as something finished.
-                    if (saved.statusValue != Status.WANT) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(top = 8.dp),
-                        ) {
-                            Text("Your rating", style = MaterialTheme.typography.labelLarge)
-                            Spacer(Modifier.width(8.dp))
-                            (1..5).forEach { star ->
-                                val filled = (saved.rating ?: 0) >= star
+                    // Everything about your copy of the title in one filled card.
+                    Card(
+                        shape = MaterialTheme.shapes.extraLarge,
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(Modifier.padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 12.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
                                 Icon(
-                                    imageVector = if (filled) Icons.Filled.Star else Icons.Outlined.StarBorder,
-                                    contentDescription = "$star stars",
-                                    tint = if (filled) StarGold else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier
-                                        .size(32.dp)
-                                        .clip(CircleShape)
-                                        .clickable { onRating(if (saved.rating == star) null else star) }
-                                        .padding(4.dp),
+                                    Icons.Outlined.BookmarkAdded,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text("In your library", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                                IconButton(onClick = onRemove) {
+                                    Icon(Icons.Outlined.Delete, contentDescription = "Remove from library")
+                                }
+                            }
+                            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(end = 8.dp)) {
+                                Status.entries.forEachIndexed { index, s ->
+                                    SegmentedButton(
+                                        selected = saved.statusValue == s,
+                                        onClick = { onStatus(s) },
+                                        shape = SegmentedButtonDefaults.itemShape(index, Status.entries.size),
+                                        // Unchosen segments show the card through them.
+                                        colors = SegmentedButtonDefaults.colors(inactiveContainerColor = Color.Transparent),
+                                    ) { Text(s.labelFor(type), maxLines = 1) }
+                                }
+                            }
+                            if (saved.statusValue == Status.WANT) {
+                                PriorityPicker(
+                                    value = saved.priorityValue,
+                                    onSet = onPriority,
+                                    modifier = Modifier.padding(top = 12.dp),
                                 )
                             }
-                        }
-                    }
-                    if (type == MediaType.SERIES && saved.statusValue == Status.DONE && detail?.ongoing == true) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .padding(top = 4.dp)
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(8.dp))
-                                .clickable { onFollow(!saved.followNewEpisodes) },
-                        ) {
-                            Icon(
-                                if (saved.followNewEpisodes) Icons.Outlined.NotificationsActive else Icons.Outlined.NotificationsNone,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Spacer(Modifier.width(12.dp))
-                            Text("Alert me about new episodes", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                            Switch(checked = saved.followNewEpisodes, onCheckedChange = onFollow)
+                            // You can rate something you're partway through as well as something finished.
+                            if (saved.statusValue != Status.WANT) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(top = 8.dp),
+                                ) {
+                                    Text("Your rating", style = MaterialTheme.typography.labelLarge)
+                                    Spacer(Modifier.width(8.dp))
+                                    (1..5).forEach { star ->
+                                        val filled = (saved.rating ?: 0) >= star
+                                        Icon(
+                                            imageVector = if (filled) Icons.Filled.Star else Icons.Outlined.StarBorder,
+                                            contentDescription = "$star stars",
+                                            tint = if (filled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier
+                                                .size(32.dp)
+                                                .clip(CircleShape)
+                                                .clickable { onRating(if (saved.rating == star) null else star) }
+                                                .padding(4.dp),
+                                        )
+                                    }
+                                }
+                            }
+                            if (type == MediaType.SERIES && saved.statusValue == Status.DONE && detail?.ongoing == true) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .padding(top = 4.dp)
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable { onFollow(!saved.followNewEpisodes) },
+                                ) {
+                                    Icon(
+                                        if (saved.followNewEpisodes) Icons.Outlined.NotificationsActive else Icons.Outlined.NotificationsNone,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    Spacer(Modifier.width(12.dp))
+                                    Text("Alert me about new episodes", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                                    Switch(
+                                        checked = saved.followNewEpisodes,
+                                        onCheckedChange = onFollow,
+                                        thumbContent = if (saved.followNewEpisodes) {
+                                            { Icon(Icons.Outlined.Done, contentDescription = null, modifier = Modifier.size(SwitchDefaults.IconSize)) }
+                                        } else null,
+                                        modifier = Modifier.padding(end = 8.dp),
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -622,16 +673,23 @@ private fun DetailContent(
         val nextDate = parseDate(detail?.nextEpisodeDate)
         if (detail != null && nextDate != null && !nextDate.isBefore(LocalDate.now())) {
             item {
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.secondaryContainer,
+                Card(
+                    shape = MaterialTheme.shapes.large,
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                    ),
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 12.dp),
                 ) {
-                    Column(Modifier.padding(14.dp)) {
-                        Text("Next episode · ${countdown(nextDate)}", style = MaterialTheme.typography.labelLarge)
-                        detail.nextEpisodeLabel?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+                    Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Outlined.Event, contentDescription = null)
+                        Spacer(Modifier.width(16.dp))
+                        Column {
+                            Text("Next episode · ${countdown(nextDate)}", style = MaterialTheme.typography.titleSmall)
+                            detail.nextEpisodeLabel?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+                        }
                     }
                 }
             }
@@ -644,18 +702,14 @@ private fun DetailContent(
                 Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
                     Text(
                         text = overview,
-                        style = MaterialTheme.typography.bodyMedium,
+                        style = MaterialTheme.typography.bodyLarge,
                         maxLines = if (expanded) Int.MAX_VALUE else 5,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.clickable { expanded = !expanded },
                     )
                     if (detail.genres.isNotEmpty()) {
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            text = detail.genres.joinToString(" · "),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                        Spacer(Modifier.height(12.dp))
+                        GenreChips(detail.genres)
                     }
                 }
             }
@@ -665,16 +719,22 @@ private fun DetailContent(
         val facts = detail?.facts.orEmpty() + loadedExtras?.extraFacts.orEmpty()
         if (detail != null && (facts.isNotEmpty() || detail.links.isNotEmpty() || detail.platforms.isNotEmpty())) {
             item {
-                Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                    facts.forEach { (label, value) -> FactRow(label) { Text(text = value, style = MaterialTheme.typography.bodyMedium) } }
-                    if (detail.platforms.isNotEmpty()) {
-                        FactRow("Platforms") { PlatformLogos(detail.platforms) }
-                    }
-                    detail.links.forEach { link ->
-                        FactRow(link.label) {
-                            Column {
-                                link.targets.forEach { target ->
-                                    CompanyLink(target) { onPerson(target.source, target.id) }
+                OutlinedCard(
+                    shape = MaterialTheme.shapes.large,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                ) {
+                    Column(Modifier.padding(16.dp)) {
+                        Text("Details", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(bottom = 4.dp))
+                        facts.forEach { (label, value) -> FactRow(label) { Text(text = value, style = MaterialTheme.typography.bodyMedium) } }
+                        if (detail.platforms.isNotEmpty()) {
+                            FactRow("Platforms") { PlatformLogos(detail.platforms) }
+                        }
+                        detail.links.forEach { link ->
+                            FactRow(link.label) {
+                                Column {
+                                    link.targets.forEach { target ->
+                                        CompanyLink(target) { onPerson(target.source, target.id) }
+                                    }
                                 }
                             }
                         }
@@ -833,14 +893,17 @@ private fun ProgressCard(
     val hasBar = progress != null && total > 0
     // The bar is tucked away until you tap "Watched up to…".
     var showBar by rememberSaveable { mutableStateOf(false) }
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant,
+    Card(
+        shape = MaterialTheme.shapes.extraLarge,
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+        ),
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 4.dp),
     ) {
-        Column(Modifier.padding(14.dp)) {
+        Column(Modifier.padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -858,7 +921,7 @@ private fun ProgressCard(
                             Text(
                                 text = "${progress.watchedCount(seasons).coerceAtMost(total)} of $total episodes",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = LocalContentColor.current.copy(alpha = 0.75f),
                             )
                         }
                     }
@@ -873,7 +936,7 @@ private fun ProgressCard(
                 // The picker needs the season list, which arrives with the details.
                 TextButton(onClick = onPick, enabled = seasons.isNotEmpty()) { Text(if (progress == null) "Set" else "Change") }
                 if (progress == null || !progress.isLast(seasons)) {
-                    IconButton(onClick = onNext) { Icon(Icons.Outlined.Add, contentDescription = "Watched next episode") }
+                    FilledIconButton(onClick = onNext) { Icon(Icons.Outlined.Add, contentDescription = "Watched next episode") }
                 }
             }
             AnimatedVisibility(visible = hasBar && showBar) {
@@ -898,7 +961,7 @@ private fun ProgressCard(
 @Composable
 private fun SeasonProgressBar(seasons: List<SeasonInfo>, progress: EpisodeProgress?) {
     val filled = MaterialTheme.colorScheme.primary
-    val track = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
+    val track = LocalContentColor.current.copy(alpha = 0.15f)
     val total = seasons.sumOf { it.episodeCount }.toFloat()
     fun watchedIn(s: SeasonInfo): Int = when {
         progress == null -> 0
@@ -1008,6 +1071,26 @@ private fun FactRow(label: String, value: @Composable () -> Unit) {
     }
 }
 
+/** Genres as small tonal chips (Material 3's secondary container). */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun GenreChips(genres: List<String>) {
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        genres.forEach { genre ->
+            Surface(
+                shape = MaterialTheme.shapes.small,
+                color = MaterialTheme.colorScheme.secondaryContainer,
+                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+            ) {
+                Text(genre, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
+            }
+        }
+    }
+}
+
 /**
  * A game's platforms as small chips: the family's icon (PlayStation, Xbox, Switch, Windows, Apple,
  * Android, Linux) and a short name, so "PS5" and "PS4" share the PlayStation mark. Platforms outside
@@ -1025,8 +1108,8 @@ private fun PlatformLogos(platforms: List<PlatformRef>) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .clip(MaterialTheme.shapes.small)
+                    .background(MaterialTheme.colorScheme.surfaceContainerHighest)
                     .padding(horizontal = 8.dp, vertical = 5.dp),
             ) {
                 if (icon != null) {
@@ -1158,10 +1241,10 @@ private fun PersonChip(person: PersonRef, onClick: () -> Unit) {
             Modifier
                 .size(72.dp)
                 .clip(CircleShape)
-                .background(MaterialTheme.colorScheme.surfaceVariant),
+                .background(MaterialTheme.colorScheme.primaryContainer),
             contentAlignment = Alignment.Center,
         ) {
-            Text(person.name.take(1), style = MaterialTheme.typography.titleLarge)
+            Text(person.name.take(1), style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onPrimaryContainer)
             if (person.photoUrl != null) {
                 AsyncImage(
                     model = person.photoUrl,
