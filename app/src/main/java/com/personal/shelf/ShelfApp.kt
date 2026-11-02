@@ -6,6 +6,7 @@ import coil.ImageLoader
 import coil.ImageLoaderFactory
 import com.personal.shelf.reminders.Notifier
 import com.personal.shelf.reminders.ReleaseCheckWorker
+import com.personal.shelf.reminders.WidgetRefreshReceiver
 
 class ShelfApp : Application(), ImageLoaderFactory {
     lateinit var container: AppContainer
@@ -16,6 +17,7 @@ class ShelfApp : Application(), ImageLoaderFactory {
         container = AppContainer(this)
         Notifier.createChannel(this)
         ReleaseCheckWorker.schedule(this)
+        WidgetRefreshReceiver.scheduleMidnight(this)
     }
 
     /** How every poster and backdrop in the app is loaded (Coil asks for this once). */

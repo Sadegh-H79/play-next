@@ -89,6 +89,7 @@ import com.personal.shelf.model.PRIORITY_DEFAULT
 import com.personal.shelf.ui.PriorityPicker
 import com.personal.shelf.model.Status
 import com.personal.shelf.model.UpcomingItem
+import com.personal.shelf.reminders.BatteryOptimization
 import com.personal.shelf.reminders.Notifier
 import com.personal.shelf.reminders.ReleaseCheckWorker
 import com.personal.shelf.model.countdown
@@ -315,6 +316,14 @@ fun LibraryScreen(
                                     }
                                 },
                             )
+                            // Only shown until Shelf is allowed: without it Android delays the
+                            // widgets and reminders until the app is opened.
+                            if (!BatteryOptimization.isExempt(context)) {
+                                DropdownMenuItem(
+                                    text = { Text("Allow background updates") },
+                                    onClick = { menu = false; BatteryOptimization.request(context) },
+                                )
+                            }
                         }
                     }
                 },
