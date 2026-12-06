@@ -288,7 +288,7 @@ fun LibraryScreen(
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                             DropdownMenuItem(
                                 text = { Text("Export library") },
-                                onClick = { menu = false; exportFile.launch("shelf-backup-${LocalDate.now()}.json") },
+                                onClick = { menu = false; exportFile.launch("playnext-backup-${LocalDate.now()}.json") },
                             )
                             DropdownMenuItem(
                                 text = { Text("Import library") },
@@ -308,7 +308,7 @@ fun LibraryScreen(
                                         ReleaseCheckWorker.checkNow(context)
                                         scope.launch { snackbar.showSnackbar("Sent a test notification. Checking your list for releases now.") }
                                     } else {
-                                        scope.launch { snackbar.showSnackbar("Notifications are off for Shelf. Turn them on here.") }
+                                        scope.launch { snackbar.showSnackbar("Notifications are off for Play Next. Turn them on here.") }
                                         context.startActivity(
                                             Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
                                                 .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)

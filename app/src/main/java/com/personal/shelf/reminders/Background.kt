@@ -67,7 +67,7 @@ object BatteryOptimization {
     fun isExempt(context: Context): Boolean =
         context.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(context.packageName)
 
-    /** Shows Android's "Let Shelf run in the background?" prompt. */
+    /** Shows Android's "Let Play Next run in the background?" prompt. */
     @SuppressLint("BatteryLife") // A personal app, not for Play: asking directly is fine.
     fun request(context: Context) {
         val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${context.packageName}"))

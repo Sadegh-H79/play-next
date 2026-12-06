@@ -164,7 +164,7 @@ object Notifier {
     }
 
     /** A sample notification, to check that they get through. */
-    fun test(context: Context) = notify(context, "test", "Shelf", "Notifications work. You'll hear about releases from your list.")
+    fun test(context: Context) = notify(context, "test", "Play Next", "Notifications work. You'll hear about releases from your list.")
 
     fun notify(context: Context, itemId: String, title: String, text: String) {
         if (!enabled(context)) return

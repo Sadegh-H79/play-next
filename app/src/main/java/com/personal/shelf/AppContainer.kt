@@ -47,7 +47,7 @@ class AppContainer(context: Context) {
         .addInterceptor { chain ->
             chain.proceed(
                 chain.request().newBuilder()
-                    .header("User-Agent", "Shelf/1.0 (personal Android media tracker)")
+                    .header("User-Agent", "PlayNext/1.0 (personal Android media tracker)")
                     .build()
             )
         }

@@ -402,7 +402,7 @@ fun DetailScreen(
                 title = { Text("Tell you about new episodes?") },
                 text = {
                     Text(
-                        "This series is still running. When new episodes are announced, Shelf will notify you " +
+                        "This series is still running. When new episodes are announced, Play Next will notify you " +
                             "and move it back to Watching."
                     )
                 },

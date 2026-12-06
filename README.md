@@ -1,4 +1,4 @@
-# Shelf — a Sequel-style media tracker for Android
+# Play Next (formerly Shelf) — a Sequel-style media tracker for Android
 
 A personal Android app that recreates what the Sequel iOS app does: one place to track the
 movies, series, games and books you want to get to. Built from Sequel's public feature set
@@ -6,7 +6,7 @@ movies, series, games and books you want to get to. Built from Sequel's public f
 
 ## What it does
 
-| Sequel feature | Shelf |
+| Sequel feature | Play Next |
 |---|---|
 | One library for all media, with statuses | Library tab: To watch / Watching / Watched (wording adapts per type), filter by type |
 | Smart search across all media types | Search tab queries TMDB, IGDB and Open Library at once |
@@ -21,7 +21,7 @@ movies, series, games and books you want to get to. Built from Sequel's public f
 | Release reminders | Daily background check; notifies on release day and new-episode days |
 | Up Next / countdown widgets | "Up next" row in the library + home-screen widget |
 | Open in trusted sources | Chip linking to TMDB / IGDB / Open Library |
-| Share to app (Magic Lookup) | Share a title or link to Shelf to search for it (simple text match, no AI) |
+| Share to app (Magic Lookup) | Share a title or link to Play Next to search for it (simple text match, no AI) |
 
 Not included: audiobooks, where-to-watch providers, Trakt sync, iCloud sync (data is stored on the phone).
 

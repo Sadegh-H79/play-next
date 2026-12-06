@@ -162,12 +162,12 @@ class BackupRepository(
         val backup = try {
             json.decodeFromString(LibraryBackup.serializer(), text)
         } catch (e: SerializationException) {
-            throw BackupException("That file isn't a Shelf backup.")
+            throw BackupException("That file isn't a Play Next backup.")
         } catch (e: IllegalArgumentException) {
-            throw BackupException("That file isn't a Shelf backup.")
+            throw BackupException("That file isn't a Play Next backup.")
         }
         if (backup.format > FORMAT) {
-            throw BackupException("This backup was made by a newer version of Shelf.")
+            throw BackupException("This backup was made by a newer version of Play Next.")
         }
         return backup
     }
