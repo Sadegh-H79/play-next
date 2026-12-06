@@ -75,6 +75,7 @@ class ViewPrefs(context: Context) {
         const val COLLECTIONS = "collections"
         const val COLLECTION_ITEMS = "collection-items"
         const val LIBRARY_SORT = "library-sort"
+        const val LIBRARY_TYPE = "library-type"
         fun collectionSort(id: Long) = "collection-sort-$id"
         fun collectionHideDone(id: Long) = "collection-hide-done-$id"
     }

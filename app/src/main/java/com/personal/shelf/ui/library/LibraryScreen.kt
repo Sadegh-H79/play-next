@@ -146,7 +146,8 @@ enum class LibrarySort(val label: String) {
 }
 
 data class LibraryState(
-    val type: MediaType? = null,
+    /** The library always shows one type at a time; there is no "all" view. */
+    val type: MediaType = MediaType.entries.first(),
     /** In Sequel's order: what you're on now, what's next, what's done. Empty ones are left out. */
     val sections: List<LibrarySection> = emptyList(),
     /** Section names (Status.name) folded away. */
@@ -164,12 +165,13 @@ class LibraryViewModel(
     private val backup: BackupRepository,
     private val prefs: ViewPrefs,
 ) : ViewModel() {
-    private val type = MutableStateFlow<MediaType?>(null)
+    /** The selected type pill, remembered between launches. */
+    private val type = prefs.choice(ViewPrefs.LIBRARY_TYPE, MediaType.entries.first(), MediaType::valueOf)
 
     private val sort = prefs.choice(ViewPrefs.LIBRARY_SORT, LibrarySort.SMART, LibrarySort::valueOf)
 
     val state = combine(library.items, type, prefs.foldedSections, sort) { all, t, folded, order ->
-        val shown = all.filter { t == null || it.mediaType == t }
+        val shown = all.filter { it.mediaType == t }
         LibraryState(
             type = t,
             sections = SECTION_ORDER.mapNotNull { s ->
@@ -184,7 +186,7 @@ class LibraryViewModel(
             },
             folded = folded,
             sort = order,
-            counts = all.groupingBy<SavedItem, MediaType?> { it.mediaType }.eachCount() + (null to all.size),
+            counts = all.groupingBy { it.mediaType }.eachCount(),
             upNext = upcomingFrom(shown),
             isEmpty = all.isEmpty(),
             loaded = true,
@@ -192,7 +194,7 @@ class LibraryViewModel(
     }.flowOn(Dispatchers.Default) // Sorting and date maths stay off the UI thread.
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), LibraryState())
 
-    fun setType(value: MediaType?) { type.value = value }
+    fun setType(value: MediaType) = prefs.setChoice(ViewPrefs.LIBRARY_TYPE, value)
     fun setSort(value: LibrarySort) = prefs.setChoice(ViewPrefs.LIBRARY_SORT, value)
     fun toggleFolded(status: Status) = prefs.setFolded(status.name, status.name !in state.value.folded)
 
@@ -458,21 +460,18 @@ private fun byMonth(items: List<SavedItem>): List<MonthGroup> {
         .map { (month, list) -> MonthGroup(month.format(MONTH), list) }
 }
 
-/**
- * The type pills (Movies / Series / Games) with how many of each you have. There is no "All" pill:
- * with none selected the whole library shows; tapping the selected pill again clears the filter.
- */
+/** The type pills (Movies / Series / Games) with how many of each you have. One is always selected. */
 @Composable
 private fun LibraryFilters(
     state: LibraryState,
-    onType: (MediaType?) -> Unit,
+    onType: (MediaType) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     PillRow(
-        options = MediaType.entries.toList<MediaType?>(),
+        options = MediaType.entries,
         selected = state.type,
-        label = { it?.plural.orEmpty() },
-        onSelect = { onType(if (it == state.type) null else it) },
+        label = { it.plural },
+        onSelect = onType,
         count = { state.counts[it] ?: 0 },
         modifier = modifier
             // The grid has 16 dp side margins; let the pills scroll right up to the screen's edges.
