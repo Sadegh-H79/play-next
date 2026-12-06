@@ -22,7 +22,7 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.personal.shelf"
+        applicationId = "com.personal.playnext"
         minSdk = 26
         targetSdk = 35
         versionCode = 1
