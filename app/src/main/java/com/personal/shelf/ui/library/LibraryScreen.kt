@@ -458,7 +458,10 @@ private fun byMonth(items: List<SavedItem>): List<MonthGroup> {
         .map { (month, list) -> MonthGroup(month.format(MONTH), list) }
 }
 
-/** The type pills (All / Movies / Series / Games) with how many of each you have. */
+/**
+ * The type pills (Movies / Series / Games) with how many of each you have. There is no "All" pill:
+ * with none selected the whole library shows; tapping the selected pill again clears the filter.
+ */
 @Composable
 private fun LibraryFilters(
     state: LibraryState,
@@ -466,10 +469,10 @@ private fun LibraryFilters(
     modifier: Modifier = Modifier,
 ) {
     PillRow(
-        options = listOf<MediaType?>(null) + MediaType.entries,
+        options = MediaType.entries.toList<MediaType?>(),
         selected = state.type,
-        label = { it?.plural ?: "All" },
-        onSelect = onType,
+        label = { it?.plural.orEmpty() },
+        onSelect = { onType(if (it == state.type) null else it) },
         count = { state.counts[it] ?: 0 },
         modifier = modifier
             // The grid has 16 dp side margins; let the pills scroll right up to the screen's edges.
