@@ -19,6 +19,10 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -341,8 +345,10 @@ fun DetailScreen(
                     title = {},
                     navigationIcon = {
                         // A tonal round button stays readable over any backdrop.
+                        // Fades out as the banner opens, so nothing sits on the full image.
                         FilledTonalIconButton(
                             onClick = onBack,
+                            modifier = Modifier.graphicsLayer { alpha = 1f - pullDown.expandFraction },
                             colors = IconButtonDefaults.filledTonalIconButtonColors(
                                 containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.9f),
                             ),
@@ -351,6 +357,8 @@ fun DetailScreen(
                         }
                     },
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
+                    // Status bar plus any camera cutout (also at the side in landscape).
+                    windowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
                 )
             },
         ) { padding ->
@@ -832,8 +840,14 @@ private fun BannerHeader(
     val context = LocalContext.current
     val density = LocalDensity.current
     val screenWidth = LocalConfiguration.current.screenWidthDp.dp
+    val screenHeight = LocalConfiguration.current.screenHeightDp.dp
+    // Status bar and camera cutout: once open, the image starts below them so none of it is hidden.
+    val topInsetPx = WindowInsets.safeDrawing.getTop(density)
+    val topInset = with(density) { topInsetPx.toDp() }
     var aspect by remember(backdrop) { mutableFloatStateOf(16f / 9f) }
-    val full = (screenWidth / aspect).coerceAtMost(screenWidth * 1.25f)
+    // The whole image at its own aspect ratio, unless that's taller than the screen leaves room for.
+    val maxFull = (screenHeight - topInset - BELOW_OPEN).coerceAtLeast(COLLAPSED_BANNER)
+    val full = (screenWidth / aspect).coerceAtMost(maxFull)
     val collapsed = when {
         backdrop != null -> minOf(full, COLLAPSED_BANNER)
         loading -> COLLAPSED_BANNER
@@ -848,7 +862,9 @@ private fun BannerHeader(
     // hanging below it (so the poster stops covering the image). Together they add up to exactly the
     // distance pulled, so everything under the header moves 1:1 with the finger.
     val collapsedPx = with(density) { collapsed.toPx() }
-    val bannerGrowth = if (backdrop != null) with(density) { (full - collapsed).toPx() } else 0f
+    // Open, the banner is the inset strip plus the full image.
+    val bannerGrowth = if (backdrop != null) with(density) { (full - collapsed).toPx() } + topInsetPx else 0f
+    val fullPx = with(density) { full.toPx() }
     val belowGrowth = if (backdrop != null) with(density) { (BELOW_OPEN - BELOW_CLOSED).toPx() } else 0f
     SideEffect { pullDown.expandRange = bannerGrowth + belowGrowth }
     fun bannerPx(): Float = collapsedPx + bannerGrowth * pullDown.expandFraction
@@ -869,10 +885,7 @@ private fun BannerHeader(
             },
     ) {
         if (request != null) {
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier.fillMaxWidth().then(bannerHeight).clipToBounds(),
-            ) {
+            Box(Modifier.fillMaxWidth().then(bannerHeight).clipToBounds()) {
                 AsyncImage(
                     model = request,
                     contentDescription = null,
@@ -881,7 +894,19 @@ private fun BannerHeader(
                         val size = state.painter.intrinsicSize
                         if (size.width > 0f && size.height > 0f) aspect = size.width / size.height
                     },
-                    modifier = Modifier.fillMaxWidth().requiredHeight(full),
+                    // Collapsed, the middle of the image shows (behind the status bar); opening slides it
+                    // down until its top sits just under the status bar and cutout.
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .layout { measurable, constraints ->
+                            val h = fullPx.roundToInt()
+                            val placeable = measurable.measure(constraints.copy(minHeight = h, maxHeight = h))
+                            layout(placeable.width, constraints.maxHeight) {
+                                val inset = topInsetPx * pullDown.expandFraction
+                                val y = (constraints.maxHeight - inset - h) / 2f + inset
+                                placeable.place(0, y.roundToInt())
+                            }
+                        },
                 )
             }
             // Fades the banner into the page; gone once open so the whole image shows.
@@ -898,6 +923,7 @@ private fun BannerHeader(
             Modifier
                 .fillMaxWidth()
                 .height(110.dp)
+                .graphicsLayer { alpha = 1f - pullDown.expandFraction }
                 .background(Brush.verticalGradient(0f to Color.Black.copy(alpha = 0.35f), 1f to Color.Transparent)),
         )
         content()
