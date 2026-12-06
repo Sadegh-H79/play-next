@@ -29,6 +29,13 @@ interface IgdbApi {
         @Body body: RequestBody,
     ): List<IgdbCompany>
 
+    @POST("artworks")
+    suspend fun artworks(
+        @Header("Client-ID") clientId: String,
+        @Header("Authorization") auth: String,
+        @Body body: RequestBody,
+    ): List<IgdbArtwork>
+
     @POST("game_time_to_beats")
     suspend fun timeToBeat(
         @Header("Client-ID") clientId: String,
@@ -54,6 +61,20 @@ data class TwitchToken(
 
 @Serializable
 data class IgdbImage(@SerialName("image_id") val imageId: String? = null)
+
+/** An artwork with its kind (key art, logo...). IGDB moved the kind from artwork_type to image_type. */
+@Serializable
+data class IgdbArtwork(
+    @SerialName("image_id") val imageId: String? = null,
+    @SerialName("image_type") val imageType: IgdbKind? = null,
+    @SerialName("artwork_type") val artworkType: IgdbKind? = null,
+) {
+    val kind: String get() = (imageType ?: artworkType)?.let { "${it.name.orEmpty()} ${it.slug.orEmpty()}".lowercase() }.orEmpty()
+    val isLogo: Boolean get() = "logo" in kind
+}
+
+@Serializable
+data class IgdbKind(val name: String? = null, val slug: String? = null)
 
 @Serializable
 data class IgdbNamed(
@@ -164,6 +185,23 @@ class IgdbClient(
     suspend fun timeToBeat(gameId: String): IgdbTimeToBeat? =
         authorized { api.timeToBeat(clientId, it, body("fields hastily,normally,completely; where game_id = $gameId;")) }
             .firstOrNull()
+
+    /**
+     * The game's artworks with their kind (key art, logo...), so the page can use the logo as its title
+     * and keep it out of the banner. Tries the current `image_type` field and then the older
+     * `artwork_type`; null if neither works (the page then works as before, without a logo).
+     */
+    suspend fun typedArtworks(gameId: String): List<IgdbArtwork>? {
+        for (field in listOf("image_type", "artwork_type")) {
+            val arts = runCatching {
+                authorized {
+                    api.artworks(clientId, it, body("fields image_id,$field.name,$field.slug; where game = $gameId; limit 50;"))
+                }
+            }.getOrNull()?.filter { !it.imageId.isNullOrBlank() } ?: continue
+            if (arts.any { it.kind.isNotBlank() }) return arts
+        }
+        return null
+    }
 
     companion object {
         const val SUMMARY_FIELDS = "fields name,cover.image_id,first_release_date;"

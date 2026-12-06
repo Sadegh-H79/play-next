@@ -7,6 +7,7 @@ import com.personal.shelf.data.remote.OmdbApi
 import com.personal.shelf.data.remote.TmdbApi
 import com.personal.shelf.data.remote.TmdbDetail
 import com.personal.shelf.data.remote.TmdbItem
+import com.personal.shelf.data.remote.bestLogoUrl
 import com.personal.shelf.data.remote.igdbImage
 import com.personal.shelf.data.remote.igdbLogo
 import com.personal.shelf.data.remote.tmdbImage
@@ -189,9 +190,20 @@ class MediaRepository(
 
     // Only the small base record plus videos (for the trailer). Credits and recommendations can be
     // large (a big movie's full crew list is hundreds of KB), so they come separately in extras().
-    private suspend fun movieDetail(id: String): MediaDetail {
+    // The logo comes from its own small request, in parallel; a failure only means the text title stays.
+    private suspend fun tmdbLogo(type: MediaType, id: String): String? {
+        val api = tmdb ?: return null
+        val lang = Locale.getDefault().language.ifBlank { "en" }
+        val languages = listOf(lang, "en", "null").distinct().joinToString(",")
+        return runCatching {
+            (if (type == MediaType.MOVIE) api.movieImages(id, languages) else api.tvImages(id, languages)).bestLogoUrl(lang)
+        }.getOrNull()
+    }
+
+    private suspend fun movieDetail(id: String): MediaDetail = coroutineScope {
+        val logo = async { tmdbLogo(MediaType.MOVIE, id) }
         val d = requireTmdb().movie(id, "videos")
-        return MediaDetail(
+        MediaDetail(
             summary = d.toSummary(MediaType.MOVIE),
             overview = d.overview?.takeIf { it.isNotBlank() },
             backdropUrl = tmdbImage(d.backdropPath, "w780"),
@@ -209,13 +221,15 @@ class MediaRepository(
             webLabel = "TMDB",
             nextEpisodeDate = null,
             nextEpisodeLabel = null,
+            logoUrl = logo.await(),
         )
     }
 
-    private suspend fun seriesDetail(id: String): MediaDetail {
+    private suspend fun seriesDetail(id: String): MediaDetail = coroutineScope {
+        val logo = async { tmdbLogo(MediaType.SERIES, id) }
         val d = requireTmdb().tv(id, "videos")
         val next = d.nextEpisodeToAir
-        return MediaDetail(
+        MediaDetail(
             summary = d.toSummary(MediaType.SERIES),
             overview = d.overview?.takeIf { it.isNotBlank() },
             backdropUrl = tmdbImage(d.backdropPath, "w780"),
@@ -242,6 +256,7 @@ class MediaRepository(
                 .sortedBy { it.seasonNumber }
                 .map { SeasonInfo(it.seasonNumber, it.episodeCount, it.name) },
             ongoing = next != null || d.status in ONGOING_STATUSES,
+            logoUrl = logo.await(),
         )
     }
 
@@ -278,8 +293,10 @@ class MediaRepository(
         )
     }
 
-    private suspend fun gameDetail(id: String): MediaDetail {
-        val g = requireIgdb().games("${IgdbClient.DETAIL_FIELDS} where id = $id;").firstOrNull()
+    private suspend fun gameDetail(id: String): MediaDetail = coroutineScope {
+        val client = requireIgdb()
+        val artworksCall = async { runCatching { client.typedArtworks(id) }.getOrNull() }
+        val g = client.games("${IgdbClient.DETAIL_FIELDS} where id = $id;").firstOrNull()
             ?: throw NoSuchElementException("Game not found")
         fun companies(role: String, pick: (IgdbInvolvedCompany) -> Boolean) = g.involvedCompanies
             .filter(pick)
@@ -289,11 +306,18 @@ class MediaRepository(
             .map { PersonRef(it.id.toString(), it.name.orEmpty(), role, igdbLogo(it.logo?.imageId), PersonSource.IGDB_COMPANY) }
         val developers = companies("Developer") { it.developer }
         val publishers = companies("Publisher") { it.publisher }
-        return MediaDetail(
+        val typed = artworksCall.await()
+        // A colour logo first, else any logo.
+        val logos = typed.orEmpty().filter { it.isLogo }
+        val logo = logos.firstOrNull { "colo" in it.kind } ?: logos.firstOrNull()
+        // The banner avoids logo artworks (a giant cropped wordmark), preferring key art or a screenshot.
+        val bannerArt = typed?.firstOrNull { !it.isLogo }?.imageId
+            ?: g.artworks.firstOrNull { a -> logos.none { it.imageId == a.imageId } }?.imageId
+        MediaDetail(
             summary = g.toSummary(),
             overview = g.summary ?: g.storyline,
             backdropUrl = igdbImage(
-                g.artworks.firstOrNull()?.imageId ?: g.screenshots.firstOrNull()?.imageId,
+                bannerArt ?: g.screenshots.firstOrNull()?.imageId,
                 "t_screenshot_big",
             ),
             rating = g.totalRating?.div(10.0),
@@ -313,6 +337,7 @@ class MediaRepository(
                 developers.takeIf { it.isNotEmpty() }?.let { FactLinks(if (it.size == 1) "Developer" else "Developers", it) },
                 publishers.takeIf { it.isNotEmpty() }?.let { FactLinks(if (it.size == 1) "Publisher" else "Publishers", it) },
             ),
+            logoUrl = igdbImage(logo?.imageId, "t_720p", "png"),
         )
     }
 

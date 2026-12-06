@@ -89,6 +89,8 @@ data class MediaDetail(
     val ongoing: Boolean = false,
     /** A game's platforms, shown as logos. */
     val platforms: List<PlatformRef> = emptyList(),
+    /** The title's own logo/wordmark image (transparent PNG), shown in place of the text title; null = text. */
+    val logoUrl: String? = null,
 )
 
 @Serializable

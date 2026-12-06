@@ -476,13 +476,7 @@ private fun DetailContent(
                     Poster(summary.posterUrl, summary.title, Modifier.width(110.dp))
                     Spacer(Modifier.width(16.dp))
                     Column(Modifier.padding(bottom = 4.dp)) {
-                        Text(
-                            text = summary.title,
-                            style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 3,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                        TitleTreatment(title = summary.title, logoUrl = detail?.logoUrl)
                         Text(
                             text = listOfNotNull(type.label, summary.year?.take(4)).joinToString(" · "),
                             style = MaterialTheme.typography.bodyMedium,

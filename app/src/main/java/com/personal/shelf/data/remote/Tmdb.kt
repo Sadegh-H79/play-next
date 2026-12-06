@@ -34,6 +34,13 @@ interface TmdbApi {
     @GET("tv/{id}")
     suspend fun tv(@Path("id") id: String, @Query("append_to_response") append: String?): TmdbDetail
 
+    /** Only the logos are used: the title treatments (wordmarks) shown in place of the plain title. */
+    @GET("movie/{id}/images")
+    suspend fun movieImages(@Path("id") id: String, @Query("include_image_language") languages: String): TmdbImages
+
+    @GET("tv/{id}/images")
+    suspend fun tvImages(@Path("id") id: String, @Query("include_image_language") languages: String): TmdbImages
+
     @GET("person/{id}")
     suspend fun person(@Path("id") id: String, @Query("append_to_response") append: String): TmdbPerson
 
@@ -164,6 +171,28 @@ data class TmdbDetail(
     @SerialName("imdb_id") val imdbId: String? = null,
     @SerialName("external_ids") val externalIds: TmdbExternalIds? = null,
 )
+
+@Serializable
+data class TmdbImages(val logos: List<TmdbLogo> = emptyList())
+
+@Serializable
+data class TmdbLogo(
+    @SerialName("file_path") val filePath: String? = null,
+    @SerialName("iso_639_1") val language: String? = null,
+    @SerialName("vote_average") val voteAverage: Double = 0.0,
+)
+
+/**
+ * The best title logo: one in the device language, else English, else a language-free one; best voted first.
+ * SVG logos are skipped because the image loader only decodes bitmaps.
+ */
+fun TmdbImages.bestLogoUrl(deviceLanguage: String): String? {
+    val usable = logos.filter { !it.filePath.isNullOrBlank() && !it.filePath.endsWith(".svg", ignoreCase = true) }
+    val pick = listOf(deviceLanguage, "en", null).firstNotNullOfOrNull { lang ->
+        usable.filter { it.language == lang }.maxByOrNull { it.voteAverage }
+    } ?: return null
+    return tmdbImage(pick.filePath, "w500")
+}
 
 @Serializable
 data class TmdbExternalIds(@SerialName("imdb_id") val imdbId: String? = null)
