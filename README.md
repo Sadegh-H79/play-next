@@ -1,71 +1,35 @@
-# Play Next (formerly Shelf) — a Sequel-style media tracker for Android
+<img src="app/src/main/res/mipmap-xxxhdpi/ic_launcher.png" width="96" alt="Play Next icon">
 
-A personal Android app that recreates what the Sequel iOS app does: one place to track the
-movies, series, games and books you want to get to. Built from Sequel's public feature set
-(not from its code), in Kotlin + Jetpack Compose.
+# Play Next
 
-## What it does
+An Android app for keeping track of the movies, series and games you want to get to. Built with Kotlin and Jetpack Compose, and inspired by the iOS app [Sequel](https://getsequel.app).
 
-| Sequel feature | Play Next |
-|---|---|
-| One library for all media, with statuses | Library tab: To watch / Watching / Watched (wording adapts per type), filter by type |
-| Smart search across all media types | Search tab queries TMDB, IGDB and Open Library at once |
-| Synopsis, ratings, trailers | Details screen with overview, average rating + count, YouTube trailer |
-| Cast & crew filmographies | Tap any person → their filmography |
-| More books by an author | Book details → "More by …", author page |
-| Time to beat (games) | From IGDB's time-to-beat data |
-| Popular & upcoming titles | Discover tab: trending, upcoming/popular movies, popular/airing series, anticipated & new games, trending books |
-| Collections | Collections tab, add from any details screen |
-| Rate what you finish | 1–5 stars once an item is marked done |
-| Long-press to change status | Long-press any poster in the library |
-| Release reminders | Daily background check; notifies on release day and new-episode days |
-| Up Next / countdown widgets | "Up next" row in the library + home-screen widget |
-| Open in trusted sources | Chip linking to TMDB / IGDB / Open Library |
-| Share to app (Magic Lookup) | Share a title or link to Play Next to search for it (simple text match, no AI) |
+This is a personal project that I use on my own phone. There is no download; to try it, build it with your own free API keys.
 
-Not included: audiobooks, where-to-watch providers, Trakt sync, iCloud sync (data is stored on the phone).
+## Features
 
-## Data sources and keys
+- **Library:** to watch or play, in progress and done, with a 1–10 priority and 1–5 star ratings
+- **Discover:** search, trending and upcoming titles, and a "For you" row based on your ratings
+- **Details:** synopsis, trailer, cast and crew, time to beat for games, and IMDb, Rotten Tomatoes and Metacritic scores
+- **Series progress:** track the last episode you watched, season by season
+- **Collections:** group titles, with sections inside each collection
+- **Reminders:** a notification on release day and for new episodes
+- **Widgets:** two home-screen widgets for what's up next
+- **Backup:** export and import the library as a JSON file
 
-Like Sequel, the app ships with its API keys built in, so there's no setup screen. You need your own free keys:
+## Tech
 
-1. **TMDB** (movies & series): create an account, then get a key at https://www.themoviedb.org/settings/api. Either the API key or the read-access token works.
-2. **IGDB** (games): create an application at https://dev.twitch.tv/console/apps
-   (redirect URL `http://localhost`, category *Application Integration*, client type *Confidential*).
-   Copy the Client ID and generate a Client Secret.
-3. **Open Library** (books): no key needed.
+Kotlin, Jetpack Compose (Material 3), Room, Retrofit, kotlinx.serialization, WorkManager, Glance and Coil. Pages show cached data first, then refresh.
 
-The app still runs without a key; that media type just shows a "not set up" message.
+Data comes from [TMDB](https://www.themoviedb.org), [IGDB](https://www.igdb.com) and [OMDb](https://www.omdbapi.com). This product uses the TMDB API but is not endorsed or certified by TMDB.
 
 ## Build it
 
-### Option A: Android Studio
-1. Open the `Shelf` folder in Android Studio (Ladybug or newer) and let it sync.
-2. Copy `local.properties.example` into `local.properties` (keep the `sdk.dir` line Android Studio added) and fill in the keys.
-3. Plug in your phone with USB debugging on and press **Run**, or use *Build → Build APK(s)*.
+You need JDK 17 or 21 and the Android SDK. The app runs on Android 8.0 and later.
 
-### Option B: GitHub builds the APK for you
-1. Push this folder to a **private** GitHub repository.
-2. In the repo: *Settings → Secrets and variables → Actions*, add `TMDB_API_KEY`, `IGDB_CLIENT_ID`, `IGDB_CLIENT_SECRET`.
-3. Open the *Actions* tab → *Build APK* → *Run workflow*. Download `shelf-apk` from the finished run and install it on your phone (allow "install unknown apps").
+1. Copy `local.properties.example` to `local.properties`, set `sdk.dir` to your Android SDK folder, and add your keys. Anything without a key shows a "not set up" message. `OMDB_API_KEY` is optional.
+2. Run `./gradlew assembleDebug`, or open the project in Android Studio.
 
-Each CI run signs with a fresh debug key, so uninstall the old version before installing a new CI build (this wipes the library). For stable updates, build from Android Studio on one machine.
+The keys are compiled into the app, so don't share an APK you build.
 
-Keep keys out of public repos: `local.properties` is git-ignored. Because the keys are compiled in, don't share the APK publicly.
-
-## Project layout
-
-```
-app/src/main/java/com/personal/shelf/
-├── data/
-│   ├── remote/        TMDB, IGDB (+ Twitch auth), Open Library clients
-│   ├── local/         Room database: items, collections
-│   ├── MediaRepository.kt    maps all sources to one model
-│   └── LibraryRepository.kt  your saved items, statuses, ratings, collections
-├── model/             shared models, upcoming/countdown logic
-├── reminders/         daily WorkManager check + notifications
-├── widget/            Glance "Up next" home-screen widget
-└── ui/                Compose screens: library, discover, search, details, person, collections
-```
-
-Requirements: minSdk 26 (Android 8.0), targetSdk 35.
+The app used to be called Shelf, so the code and package names still use that name.
