@@ -6,11 +6,19 @@ An Android app for keeping track of the movies, series and games you want to get
 
 This is a personal project that I use on my own phone. There is no download; to try it, build it with your own free API keys.
 
+<p>
+  <img src="docs/discover.jpg" width="24%" alt="Discover tab with trending titles and upcoming movies">
+  <img src="docs/movie.jpg" width="24%" alt="Details page for a movie">
+  <img src="docs/series.jpg" width="24%" alt="Details page for a series">
+  <img src="docs/game.jpg" width="24%" alt="Details page for a game, with time to beat and platforms">
+</p>
+
 ## Features
 
 - **Library:** to watch or play, in progress and done, with a 1–10 priority and 1–5 star ratings
 - **Discover:** search, trending and upcoming titles, and a "For you" row based on your ratings
 - **Details:** synopsis, trailer, cast and crew, time to beat for games, and IMDb, Rotten Tomatoes and Metacritic scores
+- **Themed pages:** each details page takes its colours from the poster and shows the title's own logo when there is one
 - **Series progress:** track the last episode you watched, season by season
 - **Collections:** group titles, with sections inside each collection
 - **Reminders:** a notification on release day and for new episodes
